@@ -1,5 +1,9 @@
 # Testing Strategy — ZynForge Recording
 
+## New session clears the backup and mirror drives (2026-12-04)
+
+*Session safety* gains three groups in `SessionSafetyTests.cpp` (`testNewSessionCopyDrives`): a new session starts with no backup or mirror, in the recorder and in the settings file, and the old folders stay on disk; a refused New Session (folder on a missing drive) keeps both; opening a saved session keeps both. The first group failed 4 checks on the unfixed code; the other two guard the scope and passed before and after. *Session safety*: 79 groups, 0 failures. Full Release suite: 2203 groups, 1 failure: *Main window fixes / The strip menu's Delete asks first* ("Delete did not delete", 3 strips left). That suite never makes a new session or sets a backup there; run alone it passed 3 runs of 3 (110 / 0 each). Its window records a base take first, and a strip delete waits for that take's hashes, which run at background priority, so it is logged in tasks.md as a load-timing flake. Both gates are clean. ASan/UBSan and TSan were not run for this one-function change.
+
 ## 2026-11-24 review fix round (41 findings)
 
 A sixth whole-codebase review at `b3810ac` (nine read-only reviewers) found 41 issues; eight fixers fixed them on worktree branches, each finding tested red first, and the lead merged them (`integrate/fix-2026-11-24`). New suites, red on the unfixed code then green:

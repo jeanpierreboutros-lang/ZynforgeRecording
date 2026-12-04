@@ -1,5 +1,11 @@
 # Project Tasks
 
+## New session clears the backup drive, 2026-12-04
+
+- [x] File > New Session (dialog, Welcome, CSV, template, console) starts with no backup and no mirror; nothing on the old drives is touched; a refused New Session and Open keep them (top ADR of decisions.md).
+- [ ] Flaky under full-suite load: *Main window fixes / The strip menu's Delete asks first* failed once ("Delete did not delete") in the 2026-12-04 full run, passed 3 of 3 alone. Likely the delete waiting on the base take's background hash pass; make the test wait for the hashes, as other tests do.
+- [ ] Owner: after File > New Session, pick this show's backup drive (BACKUP OFF and pre-flight's red Backup row say so until then).
+
 ## Bug audit, 2026-11-22
 
 The owner asked for a read of the whole codebase before the next show: "find real bugs, broken edge cases, and anything that falls over in front of a user". Seven reviewers read about 77,000 lines; every critical and high finding was re-checked by hand. 34 findings: 2 critical, 5 high, 7 medium, 20 low. The register is `ZynforgeRecording-audit-2026-11-22.md` beside the repository; never commit it, the repository is public. The owner said "GO FIX ALL": all are fixed in `a3ffc1b`, installed on the development Mac and pushed. Details are in CHANGELOG *Fixed — whole-codebase bug hunt, 2026-11-22*; the tests in testing.md.

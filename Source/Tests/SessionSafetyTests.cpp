@@ -945,6 +945,69 @@ public:
         }
     }
 
+    // The backup and mirror drives are app settings. A new session starts with
+    // none (owner, 2026-12-04): the last show's copy drives are not this one's.
+    void testNewSessionCopyDrives()
+    {
+        struct Rig
+        {
+            MainComponent host;
+            Folder sessions, backup, mirror;
+            Rig()
+            {
+                host.stopTimer(); host.engine.prepareForTests (48000, 256);
+                host.engine.setBackupDirectory (backup.dir);
+                (void) host.engine.setMirrors ({ { mirror.dir, CaptureFormat::Wav24 } });
+            }
+            ~Rig()
+            {
+                host.engine.setBackupDirectory ({});
+                (void) host.engine.setMirrors ({});
+                host.engine.clearSessionState(); host.engine.clearAllStripOverrides();
+            }
+            juce::String savedBackup()
+            { auto* p = host.engine.getAppProps(); return p != nullptr ? p->getValue ("backupDirectory") : juce::String ("no settings"); }
+            int savedMirrors()
+            { auto* p = host.engine.getAppProps(); return p != nullptr ? p->getIntValue ("mirror_count") : -1; }
+        };
+
+        beginTest ("A new session starts with no backup or mirror drive from the last session");
+        {
+            Rig rig;
+            expect (rig.host.engine.getBackupDirectory() == rig.backup.dir, "setup: backup not set");
+            expectEquals ((int) rig.host.engine.getMirrors().size(), 1, "setup: mirror not set");
+            NewSessionDialog::Result r;
+            r.name = "Next Show"; r.location = rig.sessions.dir; r.sampleRate = 48000.0;
+            expect (rig.host.createSessionFolderStructure (r).isDirectory(), rig.host.sessionCreateFailureMessage());
+            expect (rig.host.engine.getBackupDirectory() == juce::File(),
+                    "still backing up to " + rig.host.engine.getBackupDirectory().getFullPathName());
+            expectEquals ((int) rig.host.engine.getMirrors().size(), 0, "the last session's mirror is still set");
+            expectEquals (rig.savedBackup(), juce::String(), "the settings file still names the old backup drive");
+            expectEquals (rig.savedMirrors(), 0, "the settings file still lists the old mirror");
+            expect (rig.backup.dir.isDirectory() && rig.mirror.dir.isDirectory(), "a drive's folder was removed");
+        }
+
+        beginTest ("A new session that is refused keeps the backup and mirror drives");
+        {
+            Rig rig;
+            NewSessionDialog::Result r;
+            r.name = "Next Show"; r.sampleRate = 48000.0;
+            r.location = juce::File ("/Volumes/zf-no-such-drive-" + juce::Uuid().toString()).getChildFile ("Shows");
+            expect (! rig.host.createSessionFolderStructure (r).isDirectory(), "setup: a session was made on a missing drive");
+            expect (rig.host.engine.getBackupDirectory() == rig.backup.dir, "a refused new session cleared the backup");
+            expectEquals ((int) rig.host.engine.getMirrors().size(), 1, "a refused new session cleared the mirror");
+        }
+
+        beginTest ("Opening a saved session keeps the backup and mirror drives");
+        {
+            Rig rig;
+            Folder show; writeSavedShow (show, 1);
+            expectEquals (rig.host.openSessionFolder (show.dir), 0);
+            expect (rig.host.engine.getBackupDirectory() == rig.backup.dir, "opening a session cleared the backup");
+            expectEquals ((int) rig.host.engine.getMirrors().size(), 1, "opening a session cleared the mirror");
+        }
+    }
+
     void testHeldRecordPress()
     {
         beginTest ("A RECORD press during an idle save is held and runs when the save ends");
@@ -1478,6 +1541,7 @@ public:
         testReadOnlySessions();
         testRemoveLastCapture();
         testOpenMessages();
+        testNewSessionCopyDrives();
         testHeldRecordPress();
         testShortWrites();
         testUnchangedBackups();

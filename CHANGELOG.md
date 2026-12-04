@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Changed — a new session starts with no backup drive, 2026-12-04
+- **New Session clears the backup and mirror drives.** They were app-wide settings, so a new session kept writing its copies to the previous show's backup drive. Every New Session path (dialog, Welcome, CSV, template, console) now starts with BACKUP OFF and no mirrors, so you pick this show's drive. Only the setting is cleared: nothing on the old drive is deleted. A refused New Session and opening an existing session keep the drives as they were.
+
 ### Fixed — the 2026-11-24 review: 41 findings, 2026-11-24
 A sixth whole-codebase review found 41 issues (0 critical, 4 high, 17 medium, 20 low); all are fixed, each with a test that failed first. See the top ADR of [decisions.md](decisions.md).
 - **Skipped CoreAudio cycles (gaps in the same day's fix):** StereoMix.wav now gets the same silence as the tracks, so it no longer drifts ahead of the multitrack. A skip can no longer make a punch be discarded, and skips outside a punch's captured window are not counted against it. A driver whose buffer is bigger than asked for is no longer read as skipping every cycle.

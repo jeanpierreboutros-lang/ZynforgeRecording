@@ -3099,5 +3099,12 @@ juce::File MainComponent::createSessionFolderStructure (const zynforge::NewSessi
     // caller has applied its template, so that is not an undo step either.
     undoManager.clearUndoHistory();
     mixerUndoReady = false;
+    // The backup and mirror drives are app settings, so they outlived the last
+    // session: its copies would have gone on writing to the last show's drives.
+    // A new session starts with none (owner, 2026-12-04) and BACKUP OFF says so
+    // until one is picked. Only the settings go; no file on any drive is touched.
+    // Neither setter can refuse here: the take guard above already returned.
+    engine.setBackupDirectory ({});
+    (void) engine.setMirrors ({});
     return sessionFolder;
 }

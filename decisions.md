@@ -2,6 +2,16 @@
 
 
 
+## A new session starts with no backup or mirror drive — 2026-12-04
+
+**Status:** Accepted. The owner: "when i create a new session the backup drive should also be cleared from the previous session".
+
+**Context:** the backup folder and the mirrors are app settings (`backupDirectory`, `mirror_count`, `mirror_root_N`), not session settings, so File ▸ New Session kept the last show's copy drives and the new show's copies went on to them.
+
+**Decision:** `createSessionFolderStructure`, the step every New Session path goes through, clears the backup and the mirrors once the new folder is made. Mirrors go too: they are the same kind of copy, in the same dialog. Only the settings are cleared; no folder or file on any drive is touched. A refused New Session (take rolling, drive unplugged, folder can't be made) keeps them, and opening an existing session keeps them.
+
+**Consequence:** an engineer who uses the same backup drive at every show picks it again after each New Session. BACKUP OFF (amber) and the pre-flight's red Backup row, with its Fix button, show it until then.
+
 ## The 2026-11-24 review fix round: the choices the fixes made — 2026-11-24
 
 **Status:** Accepted. A sixth whole-codebase review (nine read-only reviewers at b3810ac) found 41 issues (0 critical, 4 high, 17 medium, 20 low), seven of them gaps in that day's skipped-cycle fix. The owner said "Fix all"; eight fixers on worktree branches, each finding tested red first, merged by the lead.
