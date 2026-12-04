@@ -1,4 +1,4 @@
-# ZynForge Recording — Field-Test Checklist (updated 2026-11-22)
+# ZynForge Recording — Field-Test Checklist (updated 2026-12-04)
 
 Run this with a real audio interface and disposable sessions. Basic smoke checks are separate from the multi-hour soak, which ends only when someone presses STOP twice: nothing stops it unattended. Tick boxes only after performing them; the failure column tells you when to stop and report. The development Mac has `eca170e`, the Mac mini and the current DMG have `281c6c0`, all protocol 4, and `main` (now on JUCE 8.0.17-security) is ahead of both: unless a section says otherwise, a check describes `main`. Automated results are in [testing.md](testing.md). Physical capture is not yet accepted. The [installation record](INSTALL.md) contains the current DMG and hashes. The planned SD5 / 56-input / 48 kHz / two-hour show's three-hour acceptance test is defined in [SHOW-READINESS.md](SHOW-READINESS.md) and has not yet run on this build. See the [55-channel long-take evidence](docs/history/FIELD-TEST-2026-10-01.md).
 
@@ -7,6 +7,15 @@ Never force-quit, unplug hardware or delete sessions during production recording
 **Severity legend:** 🟥 = data-loss class (stop, report immediately) · 🟧 = audio-path class (stop if reproducible) · 🟨 = UX / stage-readiness · ⬜ = cosmetic.
 
 ---
+
+## 2026-12-04 New Session clears the backup drive — not yet performed
+
+On `fcb4129` (development Mac), with disposable folders.
+
+- [ ] 🟨 **New Session clears it.** Set a backup folder (and a mirror) in BACKUP, then File ▸ New Session: BACKUP reads BACKUP OFF, the dialog shows no backup and no mirror, and the old backup folder still holds every file.
+- [ ] 🟨 **Pre-flight says so.** On that new session, pre-flight shows Backup in red ("not configured"); its Fix button opens Backup & Mirror Drives.
+- [ ] 🟨 **Open keeps it.** Pick a backup, then File ▸ Open an existing session: the backup is still set.
+- [ ] 🟨 **Quit and relaunch.** After a New Session, quit and reopen the app: BACKUP is still OFF (the settings file was cleared, not just the screen).
 
 ## 2026-11-22 Convert to Stereo and audit fixes — not yet performed
 
