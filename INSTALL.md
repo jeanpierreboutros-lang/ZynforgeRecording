@@ -2,7 +2,21 @@
 
 This procedure installs a locally built macOS app; it does not create a notarized public release. Run commands from the repository root. Do not update software, drivers or firmware during a show.
 
-The development Mac now has `4e0afa7`, `main` on 2026-11-24: the 20 s copy rings, the fix for the 2026-11-23 drops (no fork mid-take, skipped CoreAudio cycles counted and filled), and the fixes for all 41 findings of the 2026-11-24 review. The Mac mini still has `281c6c0`; no DMG holds it, and it has not run on real hardware. Since 2026-11-20 the development Mac keeps no older Recording app in Applications (see the cleanup below).
+The development Mac now has `fcb4129`, `main` on 2026-12-04: `4e0afa7` (the 20 s copy rings, the fix for the 2026-11-23 drops, and the fixes for all 41 findings of the 2026-11-24 review) plus one change: a new session starts with no backup or mirror drive. The Mac mini still has `281c6c0`; no DMG holds it, and it has not run on real hardware. Since 2026-11-20 the development Mac keeps no older Recording app in Applications (see the cleanup below).
+
+## Development Mac update — 2026-12-04, New Session clears the backup drive
+
+`fcb4129` = `4e0afa7` plus one change: File > New Session (dialog, Welcome, CSV, template, console) clears the backup folder and the mirrors, which are app settings and used to carry over from the last show. Nothing on the old drives is touched; a refused New Session and opening an existing session keep them (top ADR of [decisions.md](decisions.md)). The owner: "when i create a new session the backup drive should also be cleared from the previous session", then "Push and install".
+
+| Executable | SHA-256 |
+| --- | --- |
+| GUI | `a6b28d5e7e569427b2132bfaa1a2f6ccd92e3652410074c7ab7e0b4a31fe29f1` |
+| Capture helper | `00fe47ba429c77747566883e95a8446b03fb2a48f0625e5eb202b7cf143de0c8` (unchanged) |
+
+- **Built with:** `build-xc`, Xcode 27.2 with `SDK_STAT_CACHE_ENABLE = NO`, Release, universal (x86_64, arm64). Ad-hoc, hardened runtime, audio-input entitlement.
+- **Tests before install:** Release 2203 groups, 1 failure in *Main window fixes / The strip menu's Delete asks first*, which passed 3 runs of 3 alone and never touches New Session or the backup (load-timing flake, tasks.md). The new *Session safety* groups failed 4 checks on the old code and pass. Both gates are clean. ASan/UBSan and TSan were not run.
+- **Install:** neither the app nor the helper was running. The stage and the installed copy pass deep/strict verification and match (`diff -qr`). Copied with `ditto --norsrc --noextattr --noqtn`. The replaced `4e0afa7` went to the owner's Trash as `Zynforge Recording.app.backup-20261204-4e0afa7`. The `build-xc` output was unregistered from Launch Services: `/Applications` is the only registered Recording app.
+- **After install:** the app was not opened. Its first launch asks for the microphone again (answer Allow). After a New Session the BACKUP button reads BACKUP OFF until a drive is picked.
 
 ## Development Mac update — 2026-11-24, the 2026-11-24 review fixed
 

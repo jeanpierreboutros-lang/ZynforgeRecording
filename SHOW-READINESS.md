@@ -2,7 +2,7 @@
 
 ## Before the next show (as of 2026-11-24)
 
-The development Mac has `4e0afa7`. In both real shows the recorder lost nothing once audio reached it. The 2026-11-23 drops came from the app's mid-take SMART poll, which is fixed: the 86-track reproduction logged 0 overloads. A skipped CoreAudio cycle from any cause is now counted, filled and flagged. `4e0afa7` has not recorded a show yet, and has not run on the RME rig since the fix.
+The development Mac has `fcb4129` (= `4e0afa7` plus New Session starting with BACKUP OFF: pick this show's backup drive after every New Session). In both real shows the recorder lost nothing once audio reached it. The 2026-11-23 drops came from the app's mid-take SMART poll, which is fixed: the 86-track reproduction logged 0 overloads. A skipped CoreAudio cycle from any cause is now counted, filled and flagged. `4e0afa7` has not recorded a show yet, and has not run on the RME rig since the fix.
 
 1. **Rehearsal take on the show rig.** RME HDSPe, every channel armed, backup on, 15-30 minutes. Then `tools/verify_take.sh` must show "no CoreAudio overload", `missedSamples` 0 and `inputCyclesSkipped` 0. Answer Allow to the first launch's microphone question.
 2. **One audio device.** Set the output to the HDSPe too, not the MacBook speakers. Two devices make macOS join two clocks.
