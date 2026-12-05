@@ -186,8 +186,9 @@ void MainComponent::showFirstRunTutorial (std::function<void()> onFinished)
         { "Step 2 of 5 -- Arm tracks",
           "On each channel strip, click R to ARM it for recording. "
           "Click I to also monitor (hear) it through your outputs.\n\n"
-          "Tip: Shift-click multiple strips to select them, then bulk-arm / delete / "
-          "colour them via Track > Selection. Esc clears the selection." },
+          "Tip: Shift-click multiple strips to select them, then press Option+R to arm "
+          "them all (again to disarm); delete or colour them via Track > Selection. "
+          "Esc clears the selection." },
         { "Step 3 of 5 -- Record + play back",
           "Press RECORD in the transport, at the left of the header's second row, "
           "to start recording. To stop, press STOP twice within 2 seconds, "

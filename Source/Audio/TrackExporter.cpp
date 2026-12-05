@@ -49,6 +49,64 @@ namespace zynforge
 
         struct ChannelSource { juce::AudioFormatReader* reader; int channel; };
 
+        // 16-bit delivery. JUCE's 16-bit writers keep the top 16 bits of each
+        // int32 they are handed, a plain shift, so every sample was floored: a
+        // half-step DC bias and a distortion that follows the signal down
+        // fades and reverb tails. Audio with more than 16 bits is rounded with
+        // TPDF dither (two uniform draws, +/-1 step) into int32s that sit on a
+        // 16-bit step, which the writers keep exactly. A 16-bit source has
+        // nothing below the step and goes across unchanged; 24-bit and float
+        // files never come here.
+        class SixteenBitDither
+        {
+        public:
+            static bool wanted (const juce::AudioFormatWriter& writer)
+            {
+                return ! writer.isFloatingPoint() && writer.getBitsPerSample() == 16;
+            }
+
+            static bool deeperThanSixteen (const juce::AudioFormatReader& reader)
+            {
+                return reader.usesFloatingPointData || reader.bitsPerSample > 16;
+            }
+
+            // int32 audio as readers give it (full scale 2^31), in place.
+            void fromInts (int* samples, int count)
+            {
+                for (int i = 0; i < count; ++i) samples[i] = step ((double) samples[i] / 65536.0, true);
+            }
+
+            // Floats at full scale 1.0, as JUCE reads a 16-bit file. A channel
+            // that was 16-bit to begin with is put back on its own steps.
+            bool write (juce::AudioFormatWriter& writer, const float* const* channels, int numChannels, int count,
+                        const std::vector<bool>* deeper = nullptr)
+            {
+                scratch.resize ((size_t) numChannels);
+                pointers.assign ((size_t) numChannels + 1, nullptr);   // writers read to a null
+                for (int c = 0; c < numChannels; ++c)
+                {
+                    auto& out = scratch[(size_t) c];
+                    out.resize ((size_t) count);
+                    const bool dither = deeper == nullptr || (size_t) c >= deeper->size() || (*deeper)[(size_t) c];
+                    for (int i = 0; i < count; ++i) out[(size_t) i] = step ((double) channels[c][i] * 32768.0, dither);
+                    pointers[(size_t) c] = out.data();
+                }
+                return writer.write (pointers.data(), count);
+            }
+
+        private:
+            int step (double steps, bool dither)
+            {
+                if (! std::isfinite (steps)) steps = steps > 0.0 ? 32767.0 : steps < 0.0 ? -32768.0 : 0.0;
+                if (dither) steps += random.nextDouble() - random.nextDouble();
+                return (int) juce::jlimit (-32768.0, 32767.0, std::floor (steps + 0.5)) * 65536;
+            }
+
+            juce::Random random;
+            std::vector<std::vector<int>> scratch;
+            std::vector<const int*> pointers;
+        };
+
         // A take's Description: "sTRK<n>=<name>" lines, then the take's text.
         struct ChannelNames { std::map<int, juce::String> names; juce::String rest; };
 
@@ -126,6 +184,12 @@ namespace zynforge
                 planes.back()[(size_t) outputs[(size_t) c].channel] = audio.getWritePointer (c);
             }
 
+            // A 16-bit file from a deeper source is dithered, channel by channel.
+            const bool toSixteen = SixteenBitDither::wanted (writer);
+            std::vector<bool> deeper;
+            for (const auto& o : outputs) deeper.push_back (SixteenBitDither::deeperThanSixteen (*o.reader));
+            SixteenBitDither dither;
+
             for (juce::int64 position = 0; position < length; position += block)
             {
                 if (stopped (cancel)) return kCancelled;
@@ -141,8 +205,12 @@ namespace zynforge
                     if (! read) return "Read failed";
                 }
                 if (! sameType) clipped = clipped || overFullScale (writer, audio, count);
-                const bool written = sameType ? writer.write (asInts.data(), count)
-                                              : writer.writeFromFloatArrays (audio.getArrayOfReadPointers(), channels, count);
+                if (sameType && toSixteen)
+                    for (int c = 0; c < channels; ++c)
+                        if (deeper[(size_t) c]) dither.fromInts (reinterpret_cast<int*> (audio.getWritePointer (c)), count);
+                const bool written = sameType  ? writer.write (asInts.data(), count)
+                                   : toSixteen ? dither.write (writer, audio.getArrayOfReadPointers(), channels, count, &deeper)
+                                               : writer.writeFromFloatArrays (audio.getArrayOfReadPointers(), channels, count);
                 if (! written) return "Write failed (destination full?)";
             }
             return {};
@@ -323,6 +391,8 @@ namespace zynforge
 
         juce::AudioBuffer<float> buf (sourceChannels, block);
         juce::int64 written = 0;
+        const bool toSixteen = SixteenBitDither::wanted (*writer);
+        SixteenBitDither dither;
         while (written < destLen)
         {
             if (stopped (cancel))
@@ -348,7 +418,8 @@ namespace zynforge
 
             clipped = clipped || overFullScale (*writer, buf, thisBlock);
             const auto* arr = buf.getArrayOfReadPointers() + juce::jmax (0, onlyChannel);
-            if (! writer->writeFromFloatArrays (arr, channels, thisBlock))
+            if (! (toSixteen ? dither.write (*writer, arr, channels, thisBlock)
+                             : writer->writeFromFloatArrays (arr, channels, thisBlock)))
             {
                 // Close + DELETE the partial file. Returning with it in place
                 // left a truncated export on disk that looks like a finished
@@ -461,6 +532,8 @@ namespace zynforge
 
         juce::AudioBuffer<float> stereo (2, block), monoL (1, block), monoR (1, block);
         juce::int64 written = 0;
+        const bool toSixteen = SixteenBitDither::wanted (*writer);
+        SixteenBitDither dither;
         while (written < destLen)
         {
             if (stopped (cancel))
@@ -489,7 +562,8 @@ namespace zynforge
             stereo.copyFrom (1, 0, monoR, 0, 0, thisBlock);
             clipped = clipped || overFullScale (*writer, stereo, thisBlock);
             const auto** arr = (const float**) stereo.getArrayOfReadPointers();
-            if (! writer->writeFromFloatArrays (arr, 2, thisBlock))
+            if (! (toSixteen ? dither.write (*writer, arr, 2, thisBlock)
+                             : writer->writeFromFloatArrays (arr, 2, thisBlock)))
             {
                 outError = "Write failed (destination full?)";
                 writer = nullptr;
@@ -515,9 +589,11 @@ namespace zynforge
         return installCompletedExport (destPcmFile, finalPcmFile, outError);
     }
 
+    struct ExportFileStream::Dither { SixteenBitDither sixteen; };
+
     ExportFileStream::ExportFileStream (TrackExporter& e, const juce::File& dest,
                                         const ExportOptions& opts, double renderRate, int numChannels)
-        : exporter (e), destWithoutExt (dest), options (opts)
+        : exporter (e), destWithoutExt (dest), options (opts), dither (std::make_unique<Dither>())
     {
         convertOnCommit = ! juce::approximatelyEqual (renderRate, opts.sampleRate);
         const auto finalFile = dest.withFileExtension (TrackExporter::extensionFor (opts.format));
@@ -543,7 +619,10 @@ namespace zynforge
     {
         if (bitsForFormat (options.format, options.bitsPerSample) < 32 && block.getMagnitude (0, numSamples) > 1.0f)
             clipped = true;
-        return writer != nullptr && writer->writeFromAudioSampleBuffer (block, 0, numSamples);
+        if (writer == nullptr) return false;
+        if (SixteenBitDither::wanted (*writer))
+            return dither->sixteen.write (*writer, block.getArrayOfReadPointers(), block.getNumChannels(), numSamples);
+        return writer->writeFromAudioSampleBuffer (block, 0, numSamples);
     }
 
     bool ExportFileStream::commit (juce::String& error, const std::atomic<bool>* cancel)

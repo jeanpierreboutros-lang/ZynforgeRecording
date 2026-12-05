@@ -66,9 +66,16 @@ namespace zynforge
         }
 
         // For a prompt that is out of date by the time the queue reaches it:
-        // it replaces what is showing and goes ahead of everything waiting.
+        // it replaces what is showing and goes ahead of everything waiting. A
+        // warning or an error it covers goes back in line right behind it,
+        // so a one-shot failure is never thrown away for "Tap STOP again".
         void showNow (const juce::String& message, Kind kind = Kind::Info)
         {
+            if (visible && urgency (current.kind) > 0 && ! sameNotice (current, message, kind))
+            {
+                queue.push_front (current);
+                while ((int) queue.size() > kMaxWaiting) dropLeastUrgent();
+            }
             queue.push_front ({ message, kind });
             advance();
         }

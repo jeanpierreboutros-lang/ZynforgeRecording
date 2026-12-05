@@ -2059,11 +2059,23 @@ void MainComponent::showPreflightChecklist()
     const auto sess   = engine.getActiveSessionDir();
     const auto sessionState = withinTime (kDriveWaitMs, [sess] { return sess.isDirectory(); });
     const bool hasSes = sessionState.value_or (false);
+    // A session open with its folder gone, its drive pulled, is not "no
+    // session": the way out is to reconnect the drive, not a new session.
+    const bool sessionMissing = ! hasSes && sessionState.has_value() && engine.mixerBelongsTo (sess);
     // With no session open, where the next one is made: the chosen folder even
     // with its drive unplugged, never the ~/Music that stands in for it.
-    const auto root   = hasSes ? sess.getParentDirectory() : zynforge::newSessionsRoot (engine);
+    const auto root   = hasSes || sessionMissing ? sess.getParentDirectory() : zynforge::newSessionsRoot (engine);
+    // A folder not made yet (the first RECORD makes it) reads from the nearest
+    // folder above it, on the drive it will be made on. Only a drive that is
+    // not plugged in reads as nothing.
     const auto freeBytes = withinTime (kDriveWaitMs, [root]
-                                       { return root.exists() ? root.getBytesFreeOnVolume() : juce::int64 (0); });
+    {
+        if (zynforge::folderDriveMissing (root)) return juce::int64 (0);
+        auto existing = root;
+        while (! existing.exists() && existing.getParentDirectory() != existing)
+            existing = existing.getParentDirectory();
+        return existing.getBytesFreeOnVolume();
+    });
     const double freeGB = bytesToGB (freeBytes.value_or (0));
     // Every drive the record-time estimate stats from this thread -- the
     // session's, the backup's and each mirror's -- is asked first, in one wait
@@ -2073,7 +2085,7 @@ void MainComponent::showPreflightChecklist()
     // so it gets no id and is said as what it is.
     const auto backupFolder = engine.getRecorder().getBackupDirectory();
     const auto mirrors = engine.getMirrors();
-    std::vector<juce::File> drives { hasSes ? sess : root, backupFolder };
+    std::vector<juce::File> drives { hasSes || sessionMissing ? sess : root, backupFolder };
     for (const auto& m : mirrors) drives.push_back (m.root);
     struct DriveRead { juce::uint64 volume { 0 }; bool missing { false }; };
     const auto volumes = withinTime (kDriveWaitMs, [drives, stall = preflightStallForTests]
@@ -2136,6 +2148,8 @@ void MainComponent::showPreflightChecklist()
     rows.push_back ({ chk (total > 0), "Channel strips", juce::String (total) });
     rows.push_back ({ chk (armed > 0), "Armed for record", juce::String (armed) + " / " + juce::String (total) });
     rows.push_back ({ chk (hasSes), "Active session", hasSes                     ? sess.getFileName()
+                                                    : sessionMissing           ? "folder missing: " + sess.getFullPathName()
+                                                                                     + " -- reconnect its drive"
                                                     : sessionState.has_value() ? juce::String ("(none)")
                                                                                : juce::String ("drive not answering") });
     rows.push_back ({ cues.empty() ? Row::Status::info : Row::Status::ok, "Setlist cues",
@@ -2229,7 +2243,7 @@ void MainComponent::showPreflightChecklist()
         rows.push_back ({ Row::Status::warning, "Disk write speed",
                           "not measured while recording (the probe would write 16 MB to the take's volume), need " + needText });
     }
-    else if (hasSes || root.isDirectory())
+    else if (hasSes || (! sessionMissing && root.isDirectory()))
     {
         const auto speedDir = hasSes ? sess : root;
         const auto measured = withinTime (zynforge::preflight::kSpeedTestWaitMs, [speedDir]
@@ -2240,6 +2254,16 @@ void MainComponent::showPreflightChecklist()
                                                : "did not finish in time (need " + needText + ")" });
         if (const int preRoll = engine.getRecorder().getPreRollSeconds(); preRoll > 0 && measured.has_value())
             rows.push_back (zynforge::preRollRow (preRoll, engine.getRecorder().preRollSecondsThatFit(), gotMBps, needMBps));
+    }
+    else
+    {
+        // Never left out without a word: the probe writes into the folder,
+        // and there is none to write into.
+        rows.push_back ({ Row::Status::warning, "Disk write speed",
+                          (sessionMissing   ? juce::String ("not measured -- the session folder is missing")
+                           : driveMissing (0) ? juce::String ("not measured -- the drive is not connected")
+                                              : "not measured -- " + root.getFullPathName() + " is made at the first RECORD")
+                              + ", need " + needText });
     }
 
     // Every configured mirror drive: mounted AND actually writable.
@@ -2290,7 +2314,8 @@ void MainComponent::showPreflightChecklist()
            run ([] (MainComponent& m) { if (m.deviceDialog.getComponent() == nullptr) m.onDeviceClicked(); }));
     offer (named ({ "Channel strips" }), "Add", run ([] (MainComponent& m) { m.addChannelButton.triggerClick(); }));
     offer (named ({ "Armed for record" }), "Mixer", run ([] (MainComponent& m) { m.switchView (View::Mix); }));
-    offer (named ({ "Active session" }), "New", run ([] (MainComponent& m) { m.menuItemSelected (5, 0); }));
+    if (! sessionMissing)   // its drive only needs plugging back in
+        offer (named ({ "Active session" }), "New", run ([] (MainComponent& m) { m.menuItemSelected (5, 0); }));
     offer (named ({ "Backup" }), "Backup", run ([] (MainComponent& m) { m.onBackupClicked(); }));
     offer ([] (const juce::String& item) { return item.startsWith ("Mirror "); }, "Backup",
            run ([] (MainComponent& m) { m.onBackupClicked(); }));

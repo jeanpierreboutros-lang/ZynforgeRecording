@@ -1,6 +1,8 @@
 #pragma once
 
 #include <functional>
+#include <map>
+#include <memory>
 
 #include <juce_core/juce_core.h>
 
@@ -79,9 +81,25 @@ namespace zynforge
         // A save moved a damaged markers.json aside rather than replace it.
         std::function<void (const juce::File& kept)> onDamagedFileKept;
 
+        // A list whose write did not land (a drive pulled or full, a folder
+        // gone) stays owed to its folder: load() of that folder serves it, and
+        // it is written again on a writer thread, a few seconds after each try,
+        // whenever retryOwedWrites runs (the window's clock). Each folder has a
+        // writer of its own, so one stuck on a dead drive holds up no other.
+        void retryOwedWrites();
+        // At quit: one more try at every owed list, waiting up to waitMs in
+        // all. True when nothing is owed any more.
+        bool flushOwedWrites (int waitMs);
+        // The folders whose newest list has not reached the disk.
+        juce::Array<juce::File> owedFolders() const;
+        // Message thread. A list a folder's drive did not take (saved false),
+        // once per run of failures, and saved true once it lands after all.
+        std::function<void (const juce::File& dir, bool saved)> onSaveTrouble;
+
         struct SaveQueue;
         // Called on the writer thread just before it touches the disk.
         void setBeforeDeferredWriteForTests (std::function<void()> hook);
+        void setRetryDelayForTests (int ms);
 
     private:
         bool diskDeferred() const { return deferDiskWhile != nullptr && deferDiskWhile(); }
@@ -98,6 +116,12 @@ namespace zynforge
         // removeMarker() can't make the next auto-name collide with an existing
         // one (which the old markers.size()+1 scheme did).
         int          markerCounter { 0 };
-        std::shared_ptr<SaveQueue> saveQueue;
+        // One queue per folder, by path. Message thread only.
+        mutable std::map<juce::String, std::shared_ptr<SaveQueue>> saveQueues;
+        std::shared_ptr<SaveQueue> queueFor (const juce::File& dir) const;
+        // What a queue's late answer finds: null once this manager is gone.
+        std::shared_ptr<MarkersManager*> self { std::make_shared<MarkersManager*> (this) };
+        std::function<void()> beforeWriteForTests;
+        int retryDelayMs { 5000 };
     };
 }

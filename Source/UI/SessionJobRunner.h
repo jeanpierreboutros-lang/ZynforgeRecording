@@ -81,10 +81,10 @@ namespace zynforge
         }
 
         // reserve() + launch(). False, and nothing started, when busy.
-        bool start (Work work)
+        bool start (Work work, const juce::String& name = {})
         {
             if (! reserve()) return false;
-            launch (std::move (work));
+            launch (std::move (work), name);
             return true;
         }
 

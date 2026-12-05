@@ -50,7 +50,7 @@ namespace zynforge { class EngineFix20261116Tests; class PlayFix20261116Tests; c
 namespace zynforge { class Fix20261205PlayTests; }
 namespace zynforge { class Design20261117AlarmsTests; }
 namespace zynforge { class Design20261117PanelsTests; }
-namespace zynforge { class Fix20261124MainTests; }
+namespace zynforge { class Fix20261124MainTests; class Fix20261205MainTests; }
 namespace zynforge { class Fix20261124SessionTests; }
 namespace zynforge { class Fix20261205SessionTests; }
 namespace zynforge { class Fix20261124EditTests; }
@@ -999,13 +999,13 @@ private:
     // 2 s), so it runs on a BACKGROUND thread and publishes here, on the message
     // thread; the timer only reads these. -1 = not read, 0 = Verified,
     // 1 = Failing, 2 = Unknown. Each reading belongs to the folder beside it
-    // and the volume it was read from: a folder on another drive clears it,
-    // and the drive is read again soon either way (noteSmartDrives). A take
-    // keeps the reading taken before it.
+    // and the volume it was read from, by statfs id (0 = none): a folder on
+    // another volume clears it, and the drive is read again soon either way
+    // (noteSmartDrives). A take keeps the reading taken before it.
     std::atomic<int>  smartPrimaryStatus { -1 };
     std::atomic<int>  smartBackupStatus  { -1 };
     juce::File        smartPrimaryFor, smartBackupFor;
-    juce::File        smartPrimaryVolume, smartBackupVolume;
+    juce::uint64      smartPrimaryVolume { 0 }, smartBackupVolume { 0 };
     // At most one SMART probe in flight: a drive answering slowly must not
     // stack up queries. A poll that comes due meanwhile runs once it answers.
     std::atomic<bool> smartQueryInFlight { false };
@@ -1041,7 +1041,12 @@ private:
 public:
     // Tests: answers in diskutil's place, on the SMART worker. Empty in the app.
     static inline std::shared_ptr<const std::function<int (const juce::File&)>> smartQueryForTests;
+    // Tests: the volume a folder is on, in statfs's place. Empty in the app.
+    static inline std::shared_ptr<const std::function<juce::uint64 (const juce::File&)>> smartVolumeForTests;
+    // Tests: runs on the QC or song-scan worker before each take or strip it reads.
+    static inline std::shared_ptr<const std::function<void()>> analysisStepForTests;
 private:
+    friend class zynforge::Fix20261205MainTests;
     // The idle record-time figure is worked out again every 4.8 s between
     // takes, once its drives have answered on a thread of their own
     // (refreshIdleRecordTime). Message thread.

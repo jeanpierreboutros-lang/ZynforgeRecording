@@ -349,8 +349,22 @@ private:
     {
         beginTest ("MAIN-01: a SMART reading does not carry over to another session's drive");
         FakeSmart smart (main);
+        // Both temporary folders are on one volume. A reading belongs to its
+        // volume (2026-12-05 MAIN-03), so the second stands for another drive.
+        juce::File firstDir;
+        std::atomic_store (&MainComponent::smartVolumeForTests,
+            std::make_shared<const std::function<juce::uint64 (const juce::File&)>> ([&firstDir] (const juce::File& f)
+            {
+                return (juce::uint64) (f == firstDir || f.isAChildOf (firstDir) ? 1 : 2);
+            }));
+        const juce::ScopeGuard noVolumes { []
+        {
+            std::atomic_store (&MainComponent::smartVolumeForTests,
+                               std::shared_ptr<const std::function<juce::uint64 (const juce::File&)>>());
+        } };
         {
             Session first (main, "smart-a");
+            firstDir = first.dir;
             smart.answer = fix1124main::kFailing;
             main.pollSmartStatusAsync();
             expect (smart.settle(), "the SMART probe never finished");

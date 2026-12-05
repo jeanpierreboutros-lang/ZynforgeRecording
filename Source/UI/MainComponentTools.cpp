@@ -377,13 +377,28 @@ void MainComponent::runQcAnalysis()
     analysisJobs.start ([self, sessionDir, takes, names, timeline] (const std::atomic<bool>& cancel)
                         -> zynforge::SessionJobRunner::Completion
     {
+        // A take stops a scan, and so does the engineer's own Cancel.
         const auto stopped = [self]
-        { if (self != nullptr) self->showStatus ("QC stopped: a take started. No report was written."); };
-
-        std::vector<zynforge::qc::TrackQc> results;
-        for (const auto& take : takes)
         {
+            if (self == nullptr) return;
+            self->showStatus (self->engine.isRecording() || self->captureMetadataPending
+                                  ? "QC stopped: a take started. No report was written."
+                                  : "QC cancelled. No report was written.");
+        };
+
+        const auto step = std::atomic_load (&MainComponent::analysisStepForTests);
+        std::vector<zynforge::qc::TrackQc> results;
+        for (size_t k = 0; k < takes.size(); ++k)
+        {
+            const auto& take = takes[k];
             const int idx = take.trackIndex;
+            // A show can be 100 GB on a slow drive: say where the scan is, and
+            // how to stop it.
+            juce::MessageManager::callAsync ([self, line = "QC: reading track " + juce::String ((int) k + 1) + " of "
+                                                           + juce::String ((int) takes.size())
+                                                           + " (File > Cancel post-show QC to stop)"]
+            { if (self != nullptr) self->showStatus (line); });
+            if (step != nullptr) (*step)();
             // A take with no main file to read, or two that claim the strip,
             // is reported as not read, never left out.
             zynforge::qc::TrackQc q;
@@ -433,7 +448,7 @@ void MainComponent::runQcAnalysis()
             self->showStatus (summary);
             zynforge::QcReportDialog::launch (std::move (results));
         };
-    });
+    }, "post-show QC");
 }
 
 void MainComponent::promptConsoleConnect()
@@ -1072,9 +1087,23 @@ void MainComponent::detectSongsToMarkers()
         double sr = 48000.0;
         bool readFailed = false;
         juce::String unreadable;
-        const auto flags = zynforge::songs::scanVoices (voices, params, sr, &cancel, &readFailed, &unreadable);
+        const auto step = std::atomic_load (&MainComponent::analysisStepForTests);
+        const auto flags = zynforge::songs::scanVoices (voices, params, sr, &cancel, &readFailed, &unreadable,
+                                                        [self, step] (int done, int total)
+        {
+            juce::MessageManager::callAsync ([self, line = "Detecting songs: strip " + juce::String (done + 1) + " of "
+                                                           + juce::String (total) + " (File > Cancel song detection to stop)"]
+            { if (self != nullptr) self->showStatus (line); });
+            if (step != nullptr) (*step)();
+        });
         if (cancel.load (std::memory_order_relaxed))
-            return [self] { if (self != nullptr) self->showStatus ("Song detection stopped: a take started"); };
+            return [self]
+            {
+                if (self == nullptr) return;
+                self->showStatus (self->engine.isRecording() || self->captureMetadataPending
+                                      ? "Song detection stopped: a take started"
+                                      : "Song detection cancelled; no markers were added");
+            };
         if (readFailed)
             return [self, sessionDir, unreadable]
             {
@@ -1110,7 +1139,7 @@ void MainComponent::detectSongsToMarkers()
                                               : juce::String (" dropped"))
                               + " -- rename them in the Marker List.");
         };
-    });
+    }, "song detection");
 }
 
 // A scan run again replaces the "song" markers the last one dropped: a second

@@ -40,7 +40,7 @@ namespace zynforge::qc
         juce::int64  lengthSamples { 0 };
         float        peakDb         { -120.0f };
         float        integratedLufs { -120.0f };
-        float        noiseFloorDb   { -120.0f };  // 10th percentile of 100 ms RMS windows
+        float        noiseFloorDb   { -120.0f };  // 10th percentile of 100 ms RMS windows above digital silence
         int          clipEventCount { 0 };
         std::vector<ClipEvent> clipEvents;  // first kMaxStoredClipEvents only, in take-file samples
         juce::String error;                 // nonempty: these figures do not cover the take
@@ -81,6 +81,8 @@ namespace zynforge::qc
     constexpr float kClipThreshold        = 0.999f;
     constexpr int   kClipRunSamples       = 3;
     constexpr int   kMaxStoredClipEvents  = 200;
+    // A 100 ms window this quiet holds no signal: below any converter's noise.
+    constexpr float kDigitalSilenceDb     = -110.0f;
 
     // One strip QC must account for: its take's main file, or why it has none
     // to read (`problem`), which QC reports as COULD NOT BE READ.
@@ -237,11 +239,17 @@ namespace zynforge::qc
         auto safe = [] (float v) { return std::isfinite (v) ? v : -120.0f; };
         qc.peakDb         = safe (juce::Decibels::gainToDecibels (peak, -120.0f));
         qc.integratedLufs = safe (loudness.getIntegratedLufs());
-        if (! windowsDb.empty())
+        // Digital silence is not a noise floor: a continue's silent lead-in or
+        // a gated direct out would read -120 dBFS for a channel that hums.
+        // No converter is that quiet, so windows at or below kDigitalSilenceDb
+        // are left out; a take of nothing else is silent.
+        std::vector<float> heard;
+        for (const auto db : windowsDb)
+            if (db > kDigitalSilenceDb) heard.push_back (db);
+        if (! heard.empty())
         {
-            auto sorted = windowsDb;
-            std::sort (sorted.begin(), sorted.end());
-            qc.noiseFloorDb = safe (sorted[(size_t) ((double) (sorted.size() - 1) * 0.10)]);
+            std::sort (heard.begin(), heard.end());
+            qc.noiseFloorDb = safe (heard[(size_t) ((double) (heard.size() - 1) * 0.10)]);
         }
         return qc;
     }

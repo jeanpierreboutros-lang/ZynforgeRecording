@@ -246,13 +246,19 @@ namespace zynforge::songexport
             return "Export INCOMPLETE: " + juce::String (outcome.attempted - outcome.written)
                  + " of " + juce::String (outcome.attempted) + " failed or missing" + why;
         const auto done = "Exported " + zynforge::counted (outcome.written, "file") + " -> " + destName;
+        // Every warning is said: a clip fixed and bounced again must not
+        // ship a silent song mix, nor one a solo left on had shaped.
+        juce::StringArray warnings;
         if (outcome.clippedFiles > 0)
-            return done + " -- WARNING: " + juce::String (outcome.clippedFiles) + " of them went over full scale and CLIPPED";
+            warnings.add (juce::String (outcome.clippedFiles) + " of them went over full scale and CLIPPED");
         if (outcome.silentMixes > 0)
-            return done + " -- WARNING: " + juce::String (outcome.silentMixes) + " of them: "
-                 + mixRenderWarning (true, outcome.soloActive);
+            warnings.add (juce::String (outcome.silentMixes) + " of them: " + mixRenderWarning (true, outcome.soloActive));
         if (outcome.soloActive)
-            return done + " -- " + mixRenderWarning (false, true);
+            warnings.add (mixRenderWarning (false, true));
+        if (outcome.clippedFiles > 0 || outcome.silentMixes > 0)
+            return done + " -- WARNING: " + warnings.joinIntoString ("; ");
+        if (outcome.soloActive)
+            return done + " -- " + warnings.joinIntoString ("; ");
         return done;
     }
 }
