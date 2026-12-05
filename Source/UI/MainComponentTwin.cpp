@@ -85,19 +85,11 @@ void MainComponent::twinStopRecord (std::function<void (bool, juce::String)> don
         });
         return;
     }
-    // LOCK refuses every remote STOP. The take keeps rolling and the leader
-    // is told why.
-    if (sessionLocked)
-    {
-        done (false, "session is locked; unlock on the host");
-        return;
-    }
-    // This is the far end of a STOP already confirmed twice on the leader, so
-    // it is not one more first tap. A tap armed here must not outlive the take.
-    stopArmedAtMs = 0;
     // A STOP is already closing this take: STOP pressed here and on the leader
     // at about the same moment. That STOP's outcome is the answer; a second
-    // one would only be refused as pending and read as a failure there.
+    // one would only be refused as pending and read as a failure there. A
+    // helper take reads as recording until its STOP's reply has been handled,
+    // so this comes before LOCK, which has nothing to refuse (HELP-04).
     if (captureMetadataPending)
     {
         whenReady ([self] { return self == nullptr || ! self->captureMetadataPending; }, [self, done]
@@ -109,6 +101,16 @@ void MainComponent::twinStopRecord (std::function<void (bool, juce::String)> don
         });
         return;
     }
+    // LOCK refuses every remote STOP. The take keeps rolling and the leader
+    // is told why.
+    if (sessionLocked)
+    {
+        done (false, "session is locked; unlock on the host");
+        return;
+    }
+    // This is the far end of a STOP already confirmed twice on the leader, so
+    // it is not one more first tap. A tap armed here must not outlive the take.
+    stopArmedAtMs = 0;
     stopActiveCaptureAsync (false, [self, done] (bool ok)
     {
         if (self == nullptr) return;
