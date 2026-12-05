@@ -316,13 +316,14 @@ namespace zynforge
         while ((int) tracks.size() < n) addTrack();
     }
 
-    void MultitrackRecorder::setPreRollSeconds (int seconds)
+    bool MultitrackRecorder::setPreRollSeconds (int seconds)
     {
         seconds = juce::jlimit (0, 30, seconds);
-        if (seconds == preRollSeconds) return;
-        if (isRecording() || isFinalizing()) return;
+        if (seconds == preRollSeconds) return true;
+        if (isRecording() || isFinalizing()) return false;
         preRollSeconds = seconds;
         allocatePreRollBuffers();
+        return true;
     }
 
     void MultitrackRecorder::allocatePreRollBuffers (bool keepHistory)
@@ -2893,6 +2894,7 @@ namespace zynforge
             std::vector<juce::File> fresh;  // every part the punch wrote, in order
             juce::int64 maxBytesPerFile { 0 };
             bool complete { true };         // this copy holds every frame of the punch
+            bool failed { false };          // its file failed: never opened, a write or its close
         };
         struct PunchWriterFiles { PunchFiles primary, backup; std::vector<PunchFiles> mirrors; };
         // What the primary did with a track. Every copy follows it.
@@ -3228,6 +3230,7 @@ namespace zynforge
             for (const auto& name : t.partFiles) files.fresh.push_back (t.baseFile.getSiblingFile (name));
             files.maxBytesPerFile = maxBytesForContainer (t.container);
             files.complete = ! t.failed && ! copy.overran.load (std::memory_order_relaxed);
+            files.failed = t.failed;
             return files;
         };
         for (size_t i = 0; i < writers.size(); ++i)
@@ -3461,7 +3464,7 @@ namespace zynforge
         stop.punchPosition = origin >= 0 ? origin : punchInPos;
         stop.punchVerdicts.assign (stop.punchFiles.size(), TakeStop::PunchVerdict::notPunched);
 
-        bool punchDiscarded = false;
+        bool punchDiscarded = false, punchWriteFailed = false;
         for (size_t i = 0; i < stop.punchFiles.size() && i < stop.writers.size(); ++i)
         {
             auto primary = CopySplice::gather (stop.punchFiles[i].primary);
@@ -3470,7 +3473,11 @@ namespace zynforge
 
             // Nothing was captured (a selection punch stopped during its
             // pre-roll): there is no punch, so every copy simply keeps its take.
-            if (readLength (fm, primary.fresh) == 0)
+            // A primary file that failed with nothing in it is not that: its
+            // open or first write failed (a full drive), and a backup or mirror
+            // may hold the whole performance. That punch is discarded, so every
+            // copy archives what it captured (CAP-02, 2026-12-05).
+            if (readLength (fm, primary.fresh) == 0 && stop.punchFiles[i].primary.complete)
             {
                 primary.rollBack (false, stop.stoppedAt);
                 stop.punchVerdicts[i] = TakeStop::PunchVerdict::nothingCaptured;
@@ -3485,7 +3492,8 @@ namespace zynforge
             else
             {
                 punchSpliceFailed.store (true, std::memory_order_relaxed);
-                punchDiscarded = punchDiscarded || ! primary.complete;
+                if (stop.punchFiles[i].primary.failed) punchWriteFailed = true;
+                else punchDiscarded = punchDiscarded || ! primary.complete;
                 primary.rollBack (true, stop.stoppedAt);
                 stop.punchVerdicts[i] = TakeStop::PunchVerdict::discarded;
             }
@@ -3498,6 +3506,9 @@ namespace zynforge
         if (punchDiscarded)
             noteCopyProblem ("Punch discarded: its capture has a gap, so the original take stays. "
                              "The punch audio is in Session File Backups");
+        if (punchWriteFailed)
+            noteCopyProblem ("Punch discarded: writing it to the session drive failed, so the original take stays. "
+                             "What each drive captured of it is in that drive's Session File Backups");
     }
 
     void MultitrackRecorder::noteCopyProblem (const juce::String& problem)
@@ -3558,7 +3569,11 @@ namespace zynforge
         std::function<void (CaptureCopy&)> beforeStartForTests;
 
         std::set<size_t>     punchFailedTracks;
-        bool                 punchHadGap {}, leadInFailed {};
+        // Why a punch was kept apart, for the banner: a hole in the capture,
+        // a file the drive never opened, a write that failed, or audio the
+        // primary did not capture at all.
+        bool                 punchHadGap {}, punchNeverOpened {}, punchWriteFailed {}, punchKeptApart {};
+        bool                 leadInFailed {};
         juce::StringArray    leadInFailedStrips;
         juce::StringArray    stampFailures;
         std::vector<juce::StringArray> partFiles;
@@ -3580,14 +3595,26 @@ namespace zynforge
                 if (verdicts[i] == Verdict::committed)
                     splice.prepare (fm, punchFiles[i], punchPosition, fifoGap, tick);
                 if (verdicts[i] == Verdict::nothingCaptured)
-                    splice.rollBack (false, stoppedAt);
+                {
+                    // A copy never deletes a punch file with frames in it: if
+                    // the primary has none and this copy has some (or cannot
+                    // tell), they are archived, never lost (CAP-02).
+                    bool holdsFrames = false;
+                    for (const auto& part : splice.freshParts)
+                        holdsFrames = holdsFrames || (part.existsAsFile() && readLength (fm, part) != 0);
+                    splice.rollBack (holdsFrames, stoppedAt);
+                    punchKeptApart = punchKeptApart || holdsFrames;
+                }
                 else if (verdicts[i] == Verdict::discarded)
                     splice.rollBack (true, stoppedAt);
                 else if (! splice.spliced || ! splice.install())
                 {
                     splice.rollBack (true, stoppedAt);
                     punchFailedTracks.insert (i);
-                    punchHadGap = punchHadGap || ! splice.complete;
+                    // A drive or file problem is not a gap (CAP-05).
+                    if (! punchFiles[i].failed)          punchHadGap = punchHadGap || ! splice.complete;
+                    else if (splice.freshParts.empty()) punchNeverOpened = true;
+                    else                                punchWriteFailed = true;
                 }
                 tick();
             }
@@ -3723,9 +3750,18 @@ namespace zynforge
                     noteCopyProblem (owedLeadInLine (job->leadInFailedStrips,
                                                      isBackup ? juce::String ("Backup") : copy->label));
             }
+            const auto name = isBackup ? juce::String ("Backup") : copy->label;
             if (job->punchHadGap)
-                noteCopyProblem ((isBackup ? juce::String ("Backup") : copy->label)
-                                 + " kept its pre-punch take: its punch capture has a gap");
+                noteCopyProblem (name + " kept its pre-punch take: its punch capture has a gap");
+            if (job->punchNeverOpened)
+                noteCopyProblem (name + " kept its pre-punch take: its punch file could not be created on its drive "
+                                        "(full, read-only, or a file in the way)");
+            if (job->punchWriteFailed)
+                noteCopyProblem (name + " kept its pre-punch take: writing its punch failed on its drive "
+                                        "(full, unplugged or read-only)");
+            if (job->punchKeptApart)
+                noteCopyProblem (name + " kept its pre-punch take: the primary captured none of the punch, "
+                                        "so the punch audio this copy holds is in its Session File Backups");
         }
 
         stop.copyProblems = getCopyProblems();

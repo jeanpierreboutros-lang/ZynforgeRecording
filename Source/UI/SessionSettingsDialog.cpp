@@ -114,6 +114,12 @@ namespace
             stereoMixB.setToggleState (eng.getRecordStereoMix(), juce::dontSendNotification);
             addAndMakeVisible (stereoMixB);
 
+            // Says why Apply changed nothing (see apply()).
+            status.setFont (brand::type::caption());
+            status.setColour (juce::Label::textColourId, brand::textDanger);
+            status.setJustificationType (juce::Justification::centredLeft);
+            addAndMakeVisible (status);
+
             applyB.setButtonText ("Apply");
             cancelB.setButtonText ("Cancel");
             dialog::stylePrimary (applyB);
@@ -165,15 +171,30 @@ namespace
         void apply()
         {
             if (eng.isRecording() || ! sessionStillOpen()) { close(); return; }
+            // The recorder takes no format or pre-roll while the last take is
+            // saved, and half a dialog applied is worse than none: nothing
+            // changes, the dialog says why and stays open (CAP-03, 2026-12-05).
+            if (eng.isCaptureFinalizing())
+            {
+                status.setText ("The last take is still being saved: nothing changed. Apply again once it is.",
+                                juce::dontSendNotification);
+                return;
+            }
             using F = zynforge::CaptureFormat;
             F f = F::Wav24;
             const int c = fmtBox.getSelectedId(), b = bitsBox.getSelectedId();
             if      (c == 1) f = b == 1 ? F::Wav16 : b == 2 ? F::Wav24 : F::Wav32Float;
             else if (c == 2) f = b == 1 ? F::Aiff16 : b == 2 ? F::Aiff24 : F::Aiff32Float;
             else             f = b == 1 ? F::Flac16 : F::Flac24;
-            eng.getRecorder().setCaptureFormat (f);
-            if (preRollBox.getSelectedId() > 0)
-                eng.getRecorder().setPreRollSeconds (preRollBox.getSelectedId() - 1);
+            auto& recorder = eng.getRecorder();
+            const bool preRollTaken = preRollBox.getSelectedId() <= 0
+                                   || recorder.setPreRollSeconds (preRollBox.getSelectedId() - 1);
+            if (! preRollTaken || ! recorder.setCaptureFormat (f))
+            {
+                status.setText ("A take is running or being saved: the format and pre-roll may not have changed. "
+                                "Apply again once it is done.", juce::dontSendNotification);
+                return;
+            }
             eng.setRecordStereoMix (stereoMixB.getToggleState());
 
             // Change the SESSION rate (updates pendingSampleRate + the
@@ -222,6 +243,8 @@ namespace
             applyB .setBounds (br.removeFromRight (dialog::btnPrimary));
             br.removeFromRight (brand::space::sm);
             cancelB.setBounds (br.removeFromRight (dialog::btnSecond));
+            br.removeFromRight (brand::space::md);
+            status.setBounds (br);
         }
 
         void paint (juce::Graphics& g) override
@@ -233,7 +256,7 @@ namespace
         std::function<void()>         onRelocate;
         std::function<void (double)>  onApplySampleRate;
         std::function<bool()>         stillInScope;
-        juce::Label fmtL, rateL, bitsL, preRollL, pathL, pathVal;
+        juce::Label fmtL, rateL, bitsL, preRollL, pathL, pathVal, status;
         juce::ComboBox fmtBox, rateBox, bitsBox, preRollBox;
         juce::TextButton applyB, cancelB, changePathB;
         juce::ToggleButton stereoMixB;

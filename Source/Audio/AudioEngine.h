@@ -320,6 +320,10 @@ namespace zynforge
         void setRecordStereoMix (bool enabled);
         bool getRecordStereoMix() const noexcept           { return recordStereoMixFlag.load(); }
         bool hasStereoMixWriteFailed() const noexcept      { return stereoMixWriteFailed.load(); }
+        // Frames StereoMix.wav lost this take to a full queue (its drive paused
+        // longer than the queue holds). Silence stands in their place, so the
+        // mix stays in time with the tracks (CAP-01).
+        juce::int64 getStereoMixHoleSamples() const noexcept { return stereoMixHoleSamples.load (std::memory_order_relaxed); }
         // Test seam: wraps StereoMix.wav's file writer (takes ownership).
         std::function<juce::AudioFormatWriter* (juce::AudioFormatWriter*)> wrapStereoMixWriterForTests;
 
@@ -1263,6 +1267,7 @@ namespace zynforge
         // Stereo mix bus → file recorder.
         std::atomic<bool>                                       recordStereoMixFlag { false };
         std::atomic<bool>                                       stereoMixWriteFailed { false };
+        std::atomic<juce::int64>                                stereoMixHoleSamples { 0 };
         juce::TimeSliceThread                                   mixWriterThread { "ZF Mix Writer" };
         std::unique_ptr<StereoMixWriter>                        stereoMixWriter;
         juce::AudioBuffer<float>                                stereoMixScratch;

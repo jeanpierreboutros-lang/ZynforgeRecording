@@ -43,7 +43,15 @@ namespace
                   "(its audio is intact: move the folder back and reopen it)");
         else if (recorder.hasReportWriteFailed()) failures.add ("integrity report could not be saved");
         if (recorder.hasPunchSpliceFailed()) failures.add ("punch could not be spliced; the original take was kept and the new audio is in Session File Backups/Unspliced Punch");
-        if (engine.hasStereoMixWriteFailed()) failures.add ("optional stereo mix is incomplete");
+        if (engine.hasStereoMixWriteFailed())
+        {
+            const auto hole = engine.getStereoMixHoleSamples();
+            const auto rate = engine.getSessionAudioRate() > 0.0 ? engine.getSessionAudioRate() : 48000.0;
+            failures.add (hole > 0 ? "optional stereo mix has a hole of "
+                                         + juce::String (juce::jmax (0.1, (double) hole / rate), 1)
+                                         + " s where its drive paused (silence there, still in time with the tracks)"
+                                   : juce::String ("optional stereo mix is incomplete"));
+        }
         return failures.isEmpty() ? juce::String()
             : "Recording stopped, but finalization failed: " + failures.joinIntoString (", ");
     }

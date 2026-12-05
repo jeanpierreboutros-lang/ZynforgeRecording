@@ -222,18 +222,30 @@ namespace zynforge
         static std::pair<juce::File, int> nextContinuationPart (
             const juce::File& audioDir, const juce::String& trackName, const juce::String& ext);
 
-        // Capture format & pre-roll are settings -- only changeable while not recording.
-        void setCaptureFormat (CaptureFormat f) noexcept     { if (! isRecording() && ! isFinalizing()) captureFormat = f; }
+        // Capture format & pre-roll are settings -- only changeable while not
+        // recording or finalizing. Each says whether it took the value: false
+        // is a refusal the caller must report (CAP-03, 2026-12-05).
+        bool setCaptureFormat (CaptureFormat f) noexcept
+        {
+            if (isRecording() || isFinalizing()) return false;
+            captureFormat = f;
+            return true;
+        }
         CaptureFormat getCaptureFormat() const noexcept       { return captureFormat; }
 
         // Optional second format for the backup writer. When set to a
         // different value than the primary, recording produces TWO files
         // per channel -- e.g., 24-bit WAV to the main drive AND 24-bit
         // FLAC to the backup drive. Default mirrors the primary.
-        void setBackupCaptureFormat (CaptureFormat f) noexcept { if (! isRecording() && ! isFinalizing()) backupCaptureFormat = f; }
+        bool setBackupCaptureFormat (CaptureFormat f) noexcept
+        {
+            if (isRecording() || isFinalizing()) return false;
+            backupCaptureFormat = f;
+            return true;
+        }
         CaptureFormat getBackupCaptureFormat() const noexcept  { return backupCaptureFormat; }
 
-        void setPreRollSeconds (int seconds);
+        bool setPreRollSeconds (int seconds);
         int  getPreRollSeconds() const noexcept               { return preRollSeconds; }
 
         // Decouples strip count from device input count -- engineer picks
@@ -1022,6 +1034,7 @@ namespace zynforge
         friend class EngineRepairTests;
         friend class Fix20261122RecorderTests; // lead-in parts this start did not create
         friend class Fix20261205SessionTests;  // write failures a session or drive change forgets
+        friend class Fix20261205CapTests;      // punch copies, finalization refusals
         std::function<void()> afterFifoReservationForTests;
         std::function<void()> beforeStampForTests;
         std::function<void (CaptureCopy&)> beforeCopyWriteForTests;
