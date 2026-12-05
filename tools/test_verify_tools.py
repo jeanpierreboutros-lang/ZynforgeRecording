@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 import unittest.mock
 import wave
@@ -200,6 +201,32 @@ class VerifyTakeFiles(unittest.TestCase):
                                      take_name="01 KiCK.wav")
         self.assertEqual(status, 1, output)
         self.assertIn("01 KiCK.wav: missing part numbers [2]", output)
+
+    # A drive that spells names decomposed (exFAT, HFS+) still lists the take
+    # the report names as typed, precomposed (audit 2026-12-04, SES-03).
+    def test_an_accented_name_the_drive_spells_decomposed_is_still_listed(self):
+        typed = unicodedata.normalize("NFC", "05 \u00c9lodie Vox.wav")
+        on_disk = unicodedata.normalize("NFD", typed)
+        self.assertNotEqual(typed, on_disk)
+
+        def report_names_it_as_typed(report):
+            report["tracks"][0]["files"] = [typed]
+
+        status, output = self.run_on(lambda audio: None, edit_report=report_names_it_as_typed, take_name=on_disk)
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("unlisted take file", output)
+
+    def test_one_name_listed_twice_in_two_spellings_is_a_duplicate(self):
+        typed = unicodedata.normalize("NFC", "05 \u00c9lodie Vox.wav")
+
+        def listed_twice(report):
+            track = report["tracks"][0]
+            track["files"] = [typed, unicodedata.normalize("NFD", typed)]
+            track["sha256"] = track["sha256"] * 2
+
+        status, output = self.run_on(lambda audio: None, edit_report=listed_twice, take_name=typed)
+        self.assertEqual(status, 1, output)
+        self.assertIn("duplicate take filename", output)
 
 
 # A stand-in for /usr/bin/log: it prints the lines it was given, whatever it is
