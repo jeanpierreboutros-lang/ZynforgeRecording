@@ -315,6 +315,8 @@ namespace zynforge
         bool                 gainCheckPending { false };   // a restore waits on these
         std::map<int, float> gainReadBack;
         // Deadlines (ms since start, 0 = inactive) rather than one-shot timers.
+        // Every stamp below is on the monotonic clock (linkNowMs), never the
+        // wall clock, which steps when the Mac's time is set.
         juce::int64          patchDeadlineMs { 0 };
         juce::int64          gainDeadlineMs  { 0 };
         juce::int64          nextSubscribeMs { 0 };

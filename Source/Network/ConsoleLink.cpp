@@ -7,6 +7,16 @@
 
 namespace zynforge
 {
+    // Every deadline, schedule and answer age here runs on the monotonic clock.
+    // The wall clock steps when the Mac's time is set, by hand or by a time
+    // server mid-show: set back, /xremote renewals and the probe stopped for
+    // the size of the step and "desk answering" stood whatever the desk did;
+    // set forward, a desk that was there read as gone (audit 2026-12-04 NET-01).
+    static juce::int64 linkNowMs() noexcept
+    {
+        return (juce::int64) juce::Time::getMillisecondCounterHiRes();
+    }
+
     ConsoleLink::ConsoleLink()  = default;
     ConsoleLink::~ConsoleLink()
     {
@@ -66,7 +76,7 @@ namespace zynforge
         connected = true;
         dialectConfirmed = false;
         deskAsked = false;
-        connectedAtMs = juce::Time::currentTimeMillis();
+        connectedAtMs = linkNowMs();
         lastAnswerMs = 0;
         reportedHealth = Health::NotAnswered;
         neverAnsweredReported = false;
@@ -85,7 +95,7 @@ namespace zynforge
         if (profile.dialect.subscribe)
         {
             sendMessage (profile.dialect.subscribe());
-            nextSubscribeMs = juce::Time::currentTimeMillis() + kResubscribeMs;
+            nextSubscribeMs = linkNowMs() + kResubscribeMs;
         }
         startHeartbeat();
 
@@ -308,7 +318,7 @@ namespace zynforge
         for (int b = 0; b < profile.numInBlocks; ++b)
             if (profile.dialect.queryInBlock)
                 sendMessage (profile.dialect.queryInBlock (b));
-        patchDeadlineMs = juce::Time::currentTimeMillis() + kPatchTimeoutMs;
+        patchDeadlineMs = linkNowMs() + kPatchTimeoutMs;
         startHeartbeat();    // abort if a routing reply is lost
     }
 
@@ -475,7 +485,7 @@ namespace zynforge
                 sendMessage (profile.dialect.queryHeadAmp (i));
         if (onStatus) onStatus ("Capturing " + juce::String (expectedGainReplies)
                                 + " head-amp gains...");
-        gainDeadlineMs = juce::Time::currentTimeMillis() + kGainTimeoutMs;
+        gainDeadlineMs = linkNowMs() + kGainTimeoutMs;
         startHeartbeat();    // abort if a head-amp reply is lost
     }
 
@@ -503,7 +513,7 @@ namespace zynforge
         for (const auto& entry : gains)
             if (profile.dialect.queryHeadAmp)
                 sendMessage (profile.dialect.queryHeadAmp (entry.first));
-        gainDeadlineMs = juce::Time::currentTimeMillis() + kGainTimeoutMs;
+        gainDeadlineMs = linkNowMs() + kGainTimeoutMs;
         startHeartbeat();
         if (onStatus) onStatus ("Sent " + counted ((int) gains.size(), "head-amp gain")
                                 + " -- waiting for the desk to confirm them...");
@@ -535,7 +545,7 @@ namespace zynforge
                 return;
 
             case ConsoleEvent::Type::HandshakeOk:
-                lastAnswerMs = juce::Time::currentTimeMillis();
+                lastAnswerMs = linkNowMs();
                 if (! dialectConfirmed)
                 {
                     dialectConfirmed = true;
@@ -678,7 +688,7 @@ namespace zynforge
     void ConsoleLink::timerCallback()
     {
         if (! connected) { stopTimer(); return; }
-        const auto now = juce::Time::currentTimeMillis();
+        const auto now = linkNowMs();
 
         // 0. LINK WATCHDOG. A TCP transport's reader exits when the desk goes
         //    away (power cycle, switch reboot, idle timeout) and the transport
@@ -764,7 +774,7 @@ namespace zynforge
     {
         if (! profile.dialect.probe) return Health::CannotTell;
         if (lastAnswerMs == 0)       return Health::NotAnswered;
-        return juce::Time::currentTimeMillis() - lastAnswerMs > kDeskSilentMs ? Health::Silent
+        return linkNowMs() - lastAnswerMs > kDeskSilentMs ? Health::Silent
                                                                               : Health::Answering;
     }
 
