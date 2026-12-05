@@ -863,6 +863,7 @@ namespace zynforge::twin
         if ((message == "startResult" && awaiting == Awaiting::start)
             || (message == "stopResult" && awaiting == Awaiting::stop))
             if (textOf (body, "take") == awaitingTake) awaiting = Awaiting::nothing;
+        if (message == "startResult" && textOf (body, "take") == leaderTakeId) leaderStartUnanswered = false;
         if (message == "startResult")
         {
             if (! ok)
@@ -907,6 +908,12 @@ namespace zynforge::twin
             const std::lock_guard<std::mutex> lock (queueLock);
             outbox.push_back (lastSummaryBody);
         }
+        // This take's start never reached the follower, or its answer never
+        // came back (HELP-03). Sent again as a relink: a take the follower
+        // kept rolling becomes this one's, so this STOP reaches it, and
+        // nothing is ever started there.
+        if (config.role == Role::Leader && leaderTakeActive && leaderStartUnanswered)
+            queueBody (makeObject ({ { "m", "start" }, { "take", leaderTakeId }, { "relink", true } }));
         offerAdoptedTake();
         publishStatus (local);
     }
@@ -1312,6 +1319,7 @@ namespace zynforge::twin
         if (! enabled || config.role != Role::Leader) return;
         leaderTakeId = juce::Uuid().toString();
         leaderTakeActive = true;
+        leaderStartUnanswered = true;
         localRolling = true;
         rollingChangedAtMs = juce::Time::getMillisecondCounter();
         const auto status = host.twinStatus();
@@ -1335,6 +1343,7 @@ namespace zynforge::twin
     {
         if (config.role != Role::Leader || ! leaderTakeActive) return;
         leaderTakeActive = false;
+        leaderStartUnanswered = false;
         if (linked)
         {
             queueBody (makeObject ({ { "m", "stop" }, { "take", leaderTakeId } }));
