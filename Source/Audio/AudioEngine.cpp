@@ -2855,6 +2855,7 @@ namespace zynforge
         editCursorSample.store (-1, std::memory_order_release);
         claimMixerFor ({});
         setActiveSessionDir ({});
+        forgetWriteFailures();   // the last take's, in the session it was in
     }
 
     void AudioEngine::setStreamOutputs (int l, int r)
@@ -2865,7 +2866,10 @@ namespace zynforge
 
     bool AudioEngine::setBackupDirectory (const juce::File& dir)
     {
+        const bool another = dir != recorder.getBackupDirectory();
         if (! recorder.setBackupDirectory (dir)) return false;
+        // A write that failed on the last folder says nothing about this one.
+        if (another) forgetWriteFailures (true);
         if (appProps != nullptr)
         {
             reloadAppPropsBeforeWrite();

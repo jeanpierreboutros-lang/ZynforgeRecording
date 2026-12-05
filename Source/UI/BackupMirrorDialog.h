@@ -43,8 +43,9 @@ namespace zynforge
         // What the header knows about the backup folder. Message thread.
         struct Host
         {
-            std::function<void (const juce::String&)> backupRefused;      // a picked folder can't be used
+            std::function<void (const juce::String&)> backupRefused;      // a picked folder, or an Apply, refused
             std::function<bool (const juce::File&)>   applyBackupFolder;  // false when a take owns the recorder
+            std::function<void()>                     applied;            // every drive written, as shown
         };
 
         // Open the modal. Shows the backup and the mirrors as editable rows
@@ -57,13 +58,27 @@ namespace zynforge
         static juce::String backupFolderRefusal (const juce::File& folder, const juce::File& activeSession,
                                                  const juce::File& sessionsRoot = {})
         {
-            if ((! folder.isDirectory() && ! folder.createDirectory().wasOk())
-                || ! preflight::volumeWritable (folder))
+            if (! folderWritable (folder))
                 return "Backup folder is not writable";
             auto rejection = MultitrackRecorder::mirrorRootRejection (folder, activeSession, {}, {});
             if (rejection.isEmpty() && activeSession == juce::File())
                 rejection = sessionsRootRejection (folder, sessionsRoot);
             return rejection.isNotEmpty() ? "Backup folder rejected: " + rejection : juce::String();
+        }
+
+        // A mirror on a drive that can't be written (NTFS on macOS, a locked
+        // card) is refused when it is picked, as the backup is. Its other
+        // refusals are the row's own (Content::checkRoots), shown before Apply.
+        static juce::String mirrorFolderRefusal (const juce::File& folder)
+        {
+            return folderWritable (folder) ? juce::String() : juce::String ("Mirror folder is not writable");
+        }
+
+        // Makes a folder that does not exist yet, as the chooser's New Folder
+        // would, and writes a probe file in it. Asks the folder's drive.
+        static bool folderWritable (const juce::File& folder)
+        {
+            return (folder.isDirectory() || folder.createDirectory().wasOk()) && preflight::volumeWritable (folder);
         }
 
         // With no session open the next one is made in the sessions folder, so
@@ -96,6 +111,7 @@ namespace zynforge
     class Design20261117PanelsTests;
     class MixerFix20261116Tests;
     class Fix20261124MixerTests;
+    class Fix20261205SessionTests;
 
     namespace backupdlg
     {
@@ -173,6 +189,13 @@ namespace zynforge
                 refreshPathDisplay();
             }
 
+            // The row's config was read again (Content::reloadFromEngine).
+            void refreshFromConfig()
+            {
+                formatBox.setSelectedId ((int) cfg.format + 1, juce::dontSendNotification);
+                refreshPathDisplay();
+            }
+
             // Greyed while a take is rolling -- the recorder refuses the change,
             // so the controls must not look live.
             void setRowEnabled (bool on)
@@ -240,10 +263,11 @@ namespace zynforge
             friend class zynforge::MixerFixTests;
             friend class zynforge::MixerFix20261116Tests;
             friend class zynforge::Fix20261124MixerTests;
+            friend class zynforge::Fix20261205SessionTests;
             void pickFolder()
             {
                 chooser = std::make_unique<juce::FileChooser> (
-                    acceptCb ? "Pick a backup folder (recordings are copied here)" : "Pick a mirror drive root",
+                    index < 0 ? "Pick a backup folder (recordings are copied here)" : "Pick a mirror drive root",
                     chooserStart (cfg.root),
                     "");
                 const auto flags = juce::FileBrowserComponent::openMode
@@ -286,6 +310,7 @@ namespace zynforge
                 working = engine.getMirrors();
                 backup.root   = engine.getBackupDirectory();
                 backup.format = engine.getRecorder().getBackupCaptureFormat();
+                openedOver    = engineDrives();
 
                 titleHint.setText ("The backup and each mirror write a full parallel copy of every armed "
                                    "track to their own drive, in their own format.",
@@ -416,6 +441,7 @@ namespace zynforge
             friend class zynforge::MixerFixTests;
             friend class zynforge::MixerFix20261116Tests;
             friend class zynforge::Fix20261124MixerTests;
+            friend class zynforge::Fix20261205SessionTests;
             friend class zynforge::Design20261117PanelsTests;
             static constexpr int kRowH = 36;
 
@@ -546,19 +572,20 @@ namespace zynforge
             // time is a refusal that says so. The window is back within the wait
             // either way, so a take started behind it can still close it.
             static juce::String pickRefusal (const juce::File& folder, const juce::File& session,
-                                             const juce::File& sessionsRoot)
+                                             const juce::File& sessionsRoot, bool mirror = false)
             {
                 const auto answer = preflight::withinTime (preflight::kDriveWaitMs,
-                    [folder, session, sessionsRoot, stall = rootCheckStallForTests]
+                    [folder, session, sessionsRoot, mirror, stall = rootCheckStallForTests]
                     {
                         if (stall) stall();
                         // Given up on: nobody reads the answer, so nothing is made.
                         if (preflight::probeCancelled()) return juce::String();
-                        return BackupMirrorDialog::backupFolderRefusal (folder, session, sessionsRoot);
+                        return mirror ? BackupMirrorDialog::mirrorFolderRefusal (folder)
+                                      : BackupMirrorDialog::backupFolderRefusal (folder, session, sessionsRoot);
                     });
                 return answer.has_value()
                     ? *answer
-                    : "Backup folder not taken -- its drive did not answer within "
+                    : juce::String (mirror ? "Mirror" : "Backup") + " folder not taken -- its drive did not answer within "
                       + juce::String (preflight::kDriveWaitMs / 1000.0, 1) + " s; pick it again once the drive responds";
             }
 
@@ -566,11 +593,46 @@ namespace zynforge
             // picking it. An offline drive already saved here is left alone.
             bool acceptBackup (const juce::File& folder)
             {
-                const auto refusal = pickRefusal (folder, engine.getActiveSessionDir(), nextSessionsRoot());
+                return accept (pickRefusal (folder, engine.getActiveSessionDir(), nextSessionsRoot()));
+            }
+
+            // A mirror's drive is asked the same way (DLG-07).
+            bool acceptMirror (const juce::File& folder)
+            {
+                return accept (pickRefusal (folder, {}, {}, true));
+            }
+
+            bool accept (const juce::String& refusal)
+            {
                 if (refusal.isEmpty()) return true;
                 status.setText (refusal, juce::dontSendNotification);
                 if (host.backupRefused) host.backupRefused (refusal);
                 return false;
+            }
+
+            // The session and the drives set now. The panel edits a copy of the
+            // drives it opened over, so it must not write that copy once these
+            // moved under it: a New Session clears them (owner, 2026-12-05), and
+            // a session opened behind it is not the one they were checked for.
+            juce::String engineDrives() const
+            {
+                juce::String key;
+                key << engine.getActiveSessionDir().getFullPathName() << "|" << engine.getBackupDirectory().getFullPathName()
+                    << "|" << (int) engine.getRecorder().getBackupCaptureFormat();
+                for (const auto& m : engine.getMirrors()) key << "|" << m.root.getFullPathName() << ":" << (int) m.format;
+                return key;
+            }
+
+            // Shows what is set now in place of the copy it was editing.
+            void reloadFromEngine()
+            {
+                working = engine.getMirrors();
+                backup.root   = engine.getBackupDirectory();
+                backup.format = engine.getRecorder().getBackupCaptureFormat();
+                openedOver    = engineDrives();
+                rebuildRows();
+                backupRow->refreshFromConfig();
+                refreshAllRows();
             }
 
             void layoutRows()
@@ -596,7 +658,7 @@ namespace zynforge
                         [this] (int idx) { removeRow (idx); },
                         [this] { refreshAllRows(); },
                         [this] (const juce::File& f, int selfIdx) { return f == juce::File() ? juce::String() : checkFor (selfIdx).rejection; },
-                        std::function<bool (const juce::File&)>(),
+                        [this] (const juce::File& f) { return acceptMirror (f); },
                         [this] (int idx) { return noteFor (idx); });
                     row->setRowEnabled (! lastRecording);
                     rowHolder.addAndMakeVisible (*row);
@@ -654,6 +716,19 @@ namespace zynforge
                     return;
                 }
 
+                // Never a stale copy: a New Session, or a session opened, while
+                // this was up changed what it was editing (DLG-02). Refused out
+                // loud, and the rows show what is set now.
+                if (engineDrives() != openedOver)
+                {
+                    reloadFromEngine();
+                    const juce::String why ("The session or its drives changed while Backup & Mirror Drives was open"
+                                            " -- nothing was changed; check the drives shown now, then Apply");
+                    status.setText (why, juce::dontSendNotification);
+                    if (host.backupRefused) host.backupRefused (why);
+                    return;
+                }
+
                 // Keep every row the engineer actually pointed at a folder --
                 // even one whose drive isn't mounted RIGHT NOW. The old filter
                 // silently DROPPED an unmounted mirror, so a show recorded with
@@ -686,20 +761,27 @@ namespace zynforge
                     cleaned.push_back (m);                     // keep even if not mounted now
                 }
 
-                // Each of these lost a race with RECORD if it says no.
-                if (backup.root != engine.getBackupDirectory()
-                    && (! host.applyBackupFolder || ! host.applyBackupFolder (backup.root)))
-                {
-                    status.setText ("Recording started -- the backup folder was not changed.",
-                                    juce::dontSendNotification);
-                    return;
-                }
-                if (! engine.setBackupFormat (backup.format) || ! engine.setMirrors (cleaned))
+                // Each of these lost a race with RECORD if it says no. The
+                // mirrors go first, so the backup's status line can say what
+                // still copies the takes when the backup goes off (MAIN-07).
+                const bool mirrorsSet = engine.setBackupFormat (backup.format) && engine.setMirrors (cleaned);
+                const bool backupSet  = mirrorsSet
+                    && (backup.root == engine.getBackupDirectory()
+                        || (host.applyBackupFolder && host.applyBackupFolder (backup.root)));
+                openedOver = engineDrives();   // what is set now is this panel's own doing
+                if (! mirrorsSet)
                 {
                     status.setText ("Recording started -- the drives were not all changed.",
                                     juce::dontSendNotification);
                     return;
                 }
+                if (! backupSet)
+                {
+                    status.setText ("Recording started -- the backup folder was not changed.",
+                                    juce::dontSendNotification);
+                    return;
+                }
+                if (host.applied) host.applied();
                 close (true);
             }
 
@@ -726,11 +808,23 @@ namespace zynforge
             bool                                             lastRecording { false };
             std::optional<std::vector<RootCheck>>            checks;          // see checkRoots
             juce::String                                     checkedRoots;    // the roots `checks` describe
+            juce::String                                     openedOver;      // engineDrives() this edits
         };
+
+        // The one open panel. Two would each edit their own copy of the drives,
+        // and the last Apply would undo the other's.
+        inline juce::Component::SafePointer<juce::DialogWindow> openPanel;
     }
 
     inline juce::DialogWindow* BackupMirrorDialog::launch (AudioEngine& engine, Host host)
     {
+        // A second open (the menu bar stays live behind the modal, or pre-flight's
+        // Fix) brings the one already open forward.
+        if (auto* open = backupdlg::openPanel.getComponent(); open != nullptr && open->isCurrentlyModal (false))
+        {
+            open->toFront (true);
+            return open;
+        }
         auto content = std::make_unique<backupdlg::Content> (engine, std::move (host));
         juce::DialogWindow::LaunchOptions opts;
         opts.dialogTitle             = "Backup & Mirror Drives";
@@ -741,6 +835,8 @@ namespace zynforge
         opts.useNativeTitleBar       = true;
         opts.resizable               = false;
         opts.content.setOwned (content.release());
-        return launchClosesForTake (opts);   // as Cancel: the recorder refuses these under a take
+        auto* window = launchClosesForTake (opts);   // as Cancel: the recorder refuses these under a take
+        backupdlg::openPanel = window;
+        return window;
     }
 }

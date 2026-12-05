@@ -518,18 +518,33 @@ PY
         fi
         # A valid hash for each listed file is insufficient if the folder
         # contains an unlisted take, or the manifest lists one file twice.
-        duplicates=$(jq -r '[.tracks[].files[]?] | group_by(.)[] | select(length > 1) | .[0]' "$REPORT")
-        if [[ -n "$duplicates" ]]; then
-            red "  duplicate take filename(s) in manifest: $duplicates"
+        # Names are compared in one Unicode spelling (NFC): the report has them
+        # as the app made them, precomposed, and exFAT and HFS+ list an accented
+        # name decomposed, so "05 Élodie Vox.wav" read as unlisted (SES-03).
+        names=$(python3 -I - "$REPORT" "${media[@]}" <<'PY'
+import json, os, sys, unicodedata
+
+sys.stdout.reconfigure(errors="surrogateescape")
+nfc = lambda name: unicodedata.normalize("NFC", name)
+with open(sys.argv[1], encoding="utf-8") as handle:
+    report = json.load(handle)
+listed, duplicates = set(), []
+for track in report.get("tracks", []):
+    for name in track.get("files") or []:
+        if nfc(name) in listed and nfc(name) not in duplicates:
+            duplicates.append(nfc(name))
+        listed.add(nfc(name))
+if duplicates:
+    print("duplicate take filename(s) in manifest: " + ", ".join(duplicates))
+for path in sys.argv[2:]:
+    if nfc(os.path.basename(path)) not in listed:
+        print("unlisted take file: " + os.path.basename(path))
+PY
+)
+        if [[ -n "$names" ]]; then
+            while IFS= read -r line; do red "  $line"; done <<< "$names"
             echo x >> "$marker"
         fi
-        for w in "${media[@]}"; do
-            name=$(basename "$w")
-            if ! jq -e --arg name "$name" '[.tracks[].files[]?] | index($name) != null' "$REPORT" >/dev/null; then
-                red "  unlisted take file: $name"
-                echo x >> "$marker"
-            fi
-        done
         [[ -s "$marker" ]] && fail=1
         rm -f "$marker"
     fi

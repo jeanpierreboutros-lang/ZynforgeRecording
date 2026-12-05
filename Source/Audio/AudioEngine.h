@@ -1015,6 +1015,14 @@ namespace zynforge
         juce::File getBackupDirectory() const           { return recorder.getBackupDirectory(); }
         bool       isBackupActive() const noexcept       { return recorder.isBackupActive(); }
         bool       hasBackupFailed() const noexcept      { return recorder.hasBackupFailed(); }
+        // The last take's write failures (BACKUP !, the twin's count) belong to
+        // its session and drives: forgotten when a session is made or opened,
+        // and the backup's when its folder changes (owner, 2026-12-05). Never
+        // under a take or its finalization, which still report them.
+        void forgetWriteFailures (bool backupOnly = false)
+        {
+            if (! isRecording() && ! isCaptureFinalizing()) (void) recorder.forgetWriteFailures (backupOnly);
+        }
 
         // Scans the standard Sessions root and returns any directories that
         // still have a `recording.session` marker (i.e. were not stopped

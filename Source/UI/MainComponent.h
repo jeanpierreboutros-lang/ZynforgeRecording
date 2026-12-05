@@ -50,6 +50,7 @@ namespace zynforge { class Design20261117AlarmsTests; }
 namespace zynforge { class Design20261117PanelsTests; }
 namespace zynforge { class Fix20261124MainTests; }
 namespace zynforge { class Fix20261124SessionTests; }
+namespace zynforge { class Fix20261205SessionTests; }
 namespace zynforge { class Fix20261124EditTests; }
 namespace zynforge { class Fix20261205NetTests; }
 
@@ -257,6 +258,12 @@ private:
     void offerContinueFromDisk (const juce::String& action, const juce::String& carried,
                                 std::function<void()> proceed, std::function<void()> cancel);
     std::function<bool (const juce::String& text)> continueFromDiskPromptForTests;
+    // That question holds the session reservation its caller took. A take or a
+    // Quit does not wait on it: dropContinuePrompt answers it Cancel (SES-05).
+    juce::Component::SafePointer<juce::AlertWindow> continuePrompt;
+    std::function<void()> continuePromptCancel;
+    juce::String continuePromptAction;
+    bool dropContinuePrompt (const juce::String& why);
     juce::uint32 nextAutosaveRetryMs (juce::uint32 intervalMs);
     bool saveMixerToTakeFolder (const juce::File& dir);
     bool saveSessionStateTo (const juce::File& dir);
@@ -620,6 +627,18 @@ private:
     void updateTransportLabels();
     juce::File makeNewSessionDir() const;   // none when Local Storage's drive is missing
     juce::String missingLocalStorage() const;
+    // Backup and mirror drives belong to the session they were picked in
+    // (owner, 2026-12-05). The setting names it, or says they were picked with
+    // no session open, for the next one. No setting (an older build): an
+    // earlier session's. See settleCopyDrivesForNewSession.
+    static constexpr const char* kCopyDrivesOwnerKey = "copyDrivesOwner";
+    static constexpr const char* kCopyDrivesForNextSession = "next session";
+    void ownCopyDrives (const juce::File& session);   // none: the next session
+    bool copyDrivesForNextSession() const;
+    juce::String clearCopyDrives();
+    juce::String settleCopyDrivesForNewSession (const juce::File& session);
+    juce::String newSessionStatus (const juce::String& status);
+    juce::String copyDrivesNote;   // what the last createSessionFolderStructure did to the drives
     juce::File getSessionsRoot() const;
     void timerCallback() override;
     // timerCallback's steps (MainComponentTimer.cpp), in call order.
@@ -776,6 +795,7 @@ private:
     friend class zynforge::Fix20261124MainTests;
     friend class zynforge::Fix20261124SessionTests;
     friend class zynforge::Fix20261205NetTests;
+    friend class zynforge::Fix20261205SessionTests;
 
     // Live SafePointers to dialog windows opened by the header buttons.
     // A second click on the launching button closes the dialog instead of

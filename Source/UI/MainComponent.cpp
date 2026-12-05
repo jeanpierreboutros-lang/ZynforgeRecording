@@ -70,6 +70,10 @@ void MainComponent::updateMixerPlaceholder()
 
 void MainComponent::onRecordClicked()
 {
+    // A Save As, Move or Handoff question holds the session reservation for as
+    // long as it is up. A take does not wait on it: it is answered Cancel, as
+    // when a take starts behind it (SES-05).
+    if (! engine.isRecording()) dropContinuePrompt ("a RECORD came in while it waited for an answer");
     const auto blocked = [this]
     {
         return captureMetadataPending || engine.isCaptureFinalizing()
@@ -279,10 +283,21 @@ void MainComponent::runRecordPlan (RecordStartPlan& plan)
         return;
     }
     applyRecordAutoRouting (plan);
+    // A take into a new folder makes a new session. An earlier session's drives
+    // go before it opens, while the setters can still answer; drives picked for
+    // the next session become this one's once it rolls (owner, 2026-12-05).
+    const bool newSession = ! plan.continueTake && plan.dir != engine.getActiveSessionDir();
+    const auto drivesNote = newSession && ! copyDrivesForNextSession() ? clearCopyDrives() : juce::String();
     // Steps from the session this take is leaving would land on its clips.
     const bool leavesLoadedSession = engine.getPlayer().isLoaded() && engine.getPlayer().getSessionDir() != plan.dir;
     if (daemonModeActive()) startDaemonTake (plan);
     else if (! startSelectionPunch (plan)) startLocalTake (plan);
+    if (newSession && engine.isRecording())
+    {
+        ownCopyDrives (plan.dir);
+        if (drivesNote.isNotEmpty())
+            statusLabel.setText (statusLabel.getText() + "; " + drivesNote, juce::dontSendNotification);
+    }
     // A punch edits this Mac's own take, so it is not a take the twin joins.
     // This Mac's capture is already running before the link hears of it.
     if (! punch && engine.isRecording()) twinLink.noteLocalTakeStarted();
@@ -1587,7 +1602,10 @@ void MainComponent::onBackupClicked()
         {
             if (self != nullptr) self->showStatus (refusal);
         },
-        [self] (const juce::File& dir) { return self != nullptr && self->applyBackupFolder (dir); } });
+        [self] (const juce::File& dir) { return self != nullptr && self->applyBackupFolder (dir); },
+        // Applied: the drives are the open session's, or the next one's when
+        // none is open (owner, 2026-12-05).
+        [self] { if (self != nullptr) self->ownCopyDrives (self->engine.getActiveSessionDir()); } });
 }
 
 bool MainComponent::applyBackupFolder (const juce::File& dir)
@@ -1598,8 +1616,12 @@ bool MainComponent::applyBackupFolder (const juce::File& dir)
         showStatus ("Backup folder not changed -- a take is rolling or finalizing");
         return false;
     }
-    showStatus (dir == juce::File() ? juce::String ("Backup off -- takes are written to the session's drive only")
-                                    : "Backup folder -> " + dir.getFileName());
+    // The dialog sets the mirrors first, so these are the ones that copy now.
+    const auto mirrors = (int) engine.getMirrors().size();
+    showStatus (dir != juce::File() ? "Backup folder -> " + dir.getFileName()
+                : mirrors == 0      ? juce::String ("Backup off -- takes are written to the session's drive only")
+                : mirrors == 1      ? juce::String ("Backup off -- the mirror drive still copies the takes")
+                                    : "Backup off -- " + juce::String (mirrors) + " mirror drives still copy the takes");
     return true;
 }
 
@@ -1741,7 +1763,10 @@ void MainComponent::confirmAndQuit()
     // would wait for every file on this thread, with the take's own save lost.
     if (engine.isCaptureFinalizing())
     { showStatus ("The take is still closing its files -- quit again when it has finished"); return; }
-    if (sessionIoBusy.load())
+    // A Save As / Move / Handoff question waiting for an answer is answered
+    // Cancel, and the Quit goes on (SES-05). A running job is asked to stop.
+    if (sessionIoBusy.load() && (! dropContinuePrompt ("Quit was chosen while it waited for an answer")
+                                 || sessionIoBusy.load()))
     {
         sessionJobs.cancel();
         showStatus ("Cancelling session file operation -- quit again when it finishes");

@@ -196,6 +196,11 @@ int MainComponent::openSessionFolder (const juce::File& dir, bool reload)
     // left in place and claimed as this session's.
     if (engine.isCaptureFinalizing())
     { showStatus ("Wait for recording finalization before switching sessions"); return -1; }
+    // A save writing now would be reported as failed once the session changed,
+    // and a song export renders from whatever session is open (SES-02). Finder's
+    // way in (openSessionDocument) already waited; every way does now.
+    if (sessionIoBusy.load())
+    { showStatus ("Wait for the session file operation to finish -- nothing was opened"); return -1; }
     if (! dir.isDirectory()) return 0;
     // Every way in (File > Open, Finder, the Welcome, the launch reopen, a
     // recent session) comes here: a backup is never made the live session.
@@ -217,13 +222,17 @@ int MainComponent::openSessionFolder (const juce::File& dir, bool reload)
     { showStatus (dir.getFileName() + " is not a session folder; nothing was opened"); return -1; }
     if (! zynforge::TrackFileTransaction::recover (dir))
     { showStatus ("Session has an incomplete file move; recovery files were retained in Session File Backups"); return -1; }
-    int interruptedPunches = 0, repairedHeaders = 0, unrepairedHeaders = 0;
+    int interruptedPunches = 0, repairedHeaders = 0, unrepairedHeaders = 0, unrepairedFlac = 0;
     bool leadInsOwed = false;
     const auto audioDirForRecovery = dir.getChildFile ("Audio Files");
     zynforge::aiffrepair::repairTakeFolder (audioDirForRecovery.isDirectory() ? audioDirForRecovery : dir,
                                             &repairedHeaders, &unrepairedHeaders);
     zynforge::wavrepair::repairTakeFolder (audioDirForRecovery.isDirectory() ? audioDirForRecovery : dir,
                                            &repairedHeaders, &unrepairedHeaders);
+    // Counted with the others (SES-06). One that can't be repaired still opens
+    // at its length, never decoded whole: see CheckedInputStream::open.
+    zynforge::flacrepair::repairTakeFolder (audioDirForRecovery.isDirectory() ? audioDirForRecovery : dir,
+                                            &repairedHeaders, &unrepairedFlac);
     if (! zynforge::MultitrackRecorder::recoverInterruptedPunches (
             audioDirForRecovery.isDirectory() ? audioDirForRecovery : dir,
             &interruptedPunches, &leadInsOwed))
@@ -301,6 +310,11 @@ int MainComponent::openSessionFolder (const juce::File& dir, bool reload)
                     " they read short until the drive is writable", Toast::Kind::Warning);
     else if (repairedHeaders > 0)
         toast.show ("Repaired " + zynforge::counted (repairedHeaders, "take file") + " a crash left unfinished",
+                    Toast::Kind::Warning);
+    if (unrepairedFlac > 0)
+        toast.show (zynforge::counted (unrepairedFlac, "FLAC take file") + " from a crash could not be repaired on this drive; "
+                    + (unrepairedFlac == 1 ? "it plays in full, and is" : "they play in full, and are")
+                    + " repaired once the drive can be written",
                     Toast::Kind::Warning);
     if (interruptedPunches > 0)
         toast.show ("Recovered " + zynforge::counted (interruptedPunches, "interrupted punch file") + "; partial audio is in Session File Backups",
@@ -1753,6 +1767,8 @@ void MainComponent::completeAudioImport (const juce::Array<juce::File>& picks)
             const int loaded = self->engine.loadSession (sessionDir, ! newSession);
             if (! newSession) self->engine.loadPlaylistsFromJson (savedEdits);
             else if (loaded > 0) self->engine.claimMixerFor (sessionDir);
+            // An import that made its session is a new session (owner, 2026-12-05).
+            const auto drivesNote = newSession ? self->settleCopyDrivesForNewSession (sessionDir) : juce::String();
             const bool saved = self->saveSessionStateTo (sessionDir);
             self->engine.setSessionTransitionActive (false);
             if (self->editPage != nullptr)
@@ -1780,7 +1796,8 @@ void MainComponent::completeAudioImport (const juce::Array<juce::File>& picks)
                     ? " -- WARNING: " + juce::String (result.clipped) + " went over full scale and CLIPPED"
                     : juce::String())
                 + " -- loaded " + juce::String (loaded) + " for playback"
-                + (saved ? juce::String() : juce::String ("; WARNING: session state was not saved")));
+                + (saved ? juce::String() : juce::String ("; WARNING: session state was not saved"))
+                + (drivesNote.isNotEmpty() ? "; " + drivesNote : juce::String()));
         };
     }, "Import");
 }
@@ -1926,10 +1943,13 @@ void MainComponent::completeSaveAs (const juce::File& source, const juce::File& 
         }
         engine.setActiveSessionDir (dest);
         engine.claimMixerFor (dest);
+        // No session was open, so this is a new one (owner, 2026-12-05).
+        const auto drivesNote = settleCopyDrivesForNewSession (dest);
         const bool ok = saveSessionStateTo (dest);
         sessionJobs.release();
-        showStatus (ok ? "Saved As -> " + dest.getFileName()
-                       : "Save As failed -- check permissions / free space");
+        showStatus ((ok ? "Saved As -> " + dest.getFileName()
+                        : juce::String ("Save As failed -- check permissions / free space"))
+                    + (drivesNote.isNotEmpty() ? "; " + drivesNote : juce::String()));
         return;
     }
 
@@ -2038,12 +2058,34 @@ void MainComponent::offerContinueFromDisk (const juce::String& action, const juc
     aw->addButton ("Continue", 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel",   0, juce::KeyPress (juce::KeyPress::escapeKey));
     zynforge::closesForTake (aw);   // closed by a take = Cancel, which releases the job
+    // It holds the session reservation for as long as it is up, so a take could
+    // never start behind it to close it. A RECORD or a Quit answers it Cancel
+    // first (dropContinuePrompt), and nobody waits on it (SES-05).
+    continuePrompt = aw;
+    continuePromptCancel = std::move (cancel);
+    continuePromptAction = action;
+    juce::Component::SafePointer<MainComponent> self (this);
     aw->enterModalState (true, juce::ModalCallbackFunction::create (
-        [aw, proceed = std::move (proceed), cancel = std::move (cancel)] (int result)
+        [aw, self, proceed = std::move (proceed)] (int result)
         {
             std::unique_ptr<juce::AlertWindow> dispose (aw);
+            if (self == nullptr) return;
+            auto cancel = std::exchange (self->continuePromptCancel, nullptr);
+            if (! cancel) return;   // already answered Cancel, for a RECORD or a Quit
             if (result == 1) proceed(); else cancel();
         }), false);
+}
+
+// Answers an open Save As / Move / Handoff question Cancel, which releases the
+// session reservation it holds, and closes it. True when one was open.
+bool MainComponent::dropContinuePrompt (const juce::String& why)
+{
+    auto cancel = std::exchange (continuePromptCancel, nullptr);
+    if (! cancel) return false;
+    if (auto* prompt = continuePrompt.getComponent()) prompt->exitModalState (0);
+    cancel();
+    showStatus (continuePromptAction + " cancelled -- " + why);
+    return true;
 }
 
 // The rate the session's audio is actually AT -- what the export dialog should
@@ -2997,6 +3039,56 @@ juce::File MainComponent::makeNewSessionDir() const
     return root.getNonexistentChildFile ("Session_" + stamp, {}, false);
 }
 
+// Backup and mirror drives belong to the session they were picked in (owner,
+// 2026-12-05). Applied with a session open, it owns them; applied with none
+// open (an empty `session`), the next session made does.
+void MainComponent::ownCopyDrives (const juce::File& session)
+{
+    zynforge::updateSettings (engine.getAppProps(), [&session] (juce::PropertiesFile& p)
+    {
+        p.setValue (kCopyDrivesOwnerKey, session == juce::File() ? juce::String (kCopyDrivesForNextSession)
+                                                                 : session.getFullPathName());
+    });
+}
+
+bool MainComponent::copyDrivesForNextSession() const
+{
+    auto* props = engine.getAppProps();
+    return props != nullptr && props->getValue (kCopyDrivesOwnerKey) == kCopyDrivesForNextSession;
+}
+
+// The backup and the mirrors go together, and the settings with them; no file
+// on any drive is touched. The status line's words when something was set.
+// Every caller is about to make a session folder with no take rolling, so the
+// setters cannot refuse.
+juce::String MainComponent::clearCopyDrives()
+{
+    const bool had = engine.getBackupDirectory() != juce::File() || ! engine.getMirrors().empty();
+    const bool cleared = engine.setBackupDirectory ({}) && engine.setMirrors ({});
+    return had && cleared ? juce::String ("backup and mirror drives cleared -- pick this show's drives") : juce::String();
+}
+
+// Every way a new session folder is made comes here before a take can open in
+// it: New Session (createSessionFolderStructure), Import and Save As with no
+// session open. A RECORD with none open does the same in runRecordPlan, around
+// its take. Drives picked for the next session stay and become this one's; any
+// others are an earlier session's, and go (fcb4129, owner 2026-12-04). So does
+// the last take's BACKUP !. Returns the status line's note when drives went.
+juce::String MainComponent::settleCopyDrivesForNewSession (const juce::File& session)
+{
+    engine.forgetWriteFailures();
+    const auto note = copyDrivesForNextSession() ? juce::String() : clearCopyDrives();
+    ownCopyDrives (session);
+    return note;
+}
+
+// A New Session's status line, with what happened to the drives.
+juce::String MainComponent::newSessionStatus (const juce::String& status)
+{
+    const auto note = std::exchange (copyDrivesNote, {});
+    return note.isEmpty() ? status : status + "; " + note;
+}
+
 // The Local Storage folder the engineer chose, when it cannot be reached (its
 // drive is not mounted). Empty when it can, or when none was chosen.
 juce::String MainComponent::missingLocalStorage() const
@@ -3023,8 +3115,16 @@ juce::File MainComponent::createSessionFolderStructure (const zynforge::NewSessi
     // (a remote RECORD). Clearing the strips would re-patch that take live,
     // and STOP would then save the wiped state over the real session.
     sessionCreateRefusal.clear();
+    copyDrivesNote.clear();
     if (engine.isRecording() || engine.isCaptureFinalizing())
         return {};
+    // A save or a session job running now would land in, or render from, the
+    // session this replaces (SES-02).
+    if (sessionIoBusy.load())
+    {
+        sessionCreateRefusal = "Wait for the session file operation to finish -- the new session was not created";
+        return {};
+    }
 
     // A sessions folder on an unplugged drive is reported, and no other
     // folder stands in for it.
@@ -3099,12 +3199,11 @@ juce::File MainComponent::createSessionFolderStructure (const zynforge::NewSessi
     // caller has applied its template, so that is not an undo step either.
     undoManager.clearUndoHistory();
     mixerUndoReady = false;
-    // The backup and mirror drives are app settings, so they outlived the last
-    // session: its copies would have gone on writing to the last show's drives.
-    // A new session starts with none (owner, 2026-12-04) and BACKUP OFF says so
-    // until one is picked. Only the settings go; no file on any drive is touched.
-    // Neither setter can refuse here: the take guard above already returned.
-    engine.setBackupDirectory ({});
-    (void) engine.setMirrors ({});
+    // The backup and mirror drives are app settings, so they outlive a session:
+    // its copies would have gone on writing to the last show's drives. A new
+    // session starts with none (owner, 2026-12-04) unless they were picked for
+    // it, with no session open (2026-12-05). The caller's status line says
+    // which (newSessionStatus). The take guard above means nothing refuses.
+    copyDrivesNote = settleCopyDrivesForNewSession (sessionFolder);
     return sessionFolder;
 }

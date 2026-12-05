@@ -958,9 +958,15 @@ public:
                 host.stopTimer(); host.engine.prepareForTests (48000, 256);
                 host.engine.setBackupDirectory (backup.dir);
                 (void) host.engine.setMirrors ({ { mirror.dir, CaptureFormat::Wav24 } });
+                // Picked while the last show was open (2026-12-05: drives picked
+                // with none open are the next session's, and are kept).
+                updateSettings (host.engine.getAppProps(), [] (juce::PropertiesFile& p)
+                { p.setValue (MainComponent::kCopyDrivesOwnerKey, "/Volumes/Last Night/Show"); });
             }
             ~Rig()
             {
+                updateSettings (host.engine.getAppProps(), [] (juce::PropertiesFile& p)
+                { p.removeValue (MainComponent::kCopyDrivesOwnerKey); });
                 host.engine.setBackupDirectory ({});
                 (void) host.engine.setMirrors ({});
                 host.engine.clearSessionState(); host.engine.clearAllStripOverrides();
