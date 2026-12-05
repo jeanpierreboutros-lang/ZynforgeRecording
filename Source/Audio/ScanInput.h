@@ -54,10 +54,27 @@ namespace zynforge::scanio
         std::unique_ptr<uncached::FileInput> in;
     };
 
+    // The buffered stream for a FLAC take. JUCE's FLAC reader passes a seek
+    // through an int, and BufferedInputStream clamps the negative it gets past
+    // 2 GiB to 0: libFLAC then lost its place, and a single-file take over
+    // 2 GiB drew silence at deep zoom. The wrap is undone first, as the
+    // playback reader's stream does (undoFlacIntSeek).
+    class FlacScanStream final : public juce::BufferedInputStream
+    {
+    public:
+        using juce::BufferedInputStream::BufferedInputStream;
+        bool setPosition (juce::int64 position) override
+        {
+            return juce::BufferedInputStream::setPosition (undoFlacIntSeek (position));
+        }
+    };
+
     inline std::unique_ptr<juce::InputStream> openStream (const juce::File& file)
     {
         auto in = ScanFileInput::open (file);
         if (in == nullptr) return {};
+        if (file.hasFileExtension ("flac"))
+            return std::make_unique<FlacScanStream> (in.release(), kReadBufferBytes, true);
         return std::make_unique<juce::BufferedInputStream> (in.release(), kReadBufferBytes, true);
     }
 

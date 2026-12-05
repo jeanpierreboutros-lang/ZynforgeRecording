@@ -76,7 +76,9 @@ namespace zynforge::uncached
             return got;
         }
 
-        bool isExhausted() override        { return position >= getTotalLength(); }
+        // A failed read ends the stream: a FLAC decoder asks again for as long
+        // as it is not exhausted, and a dead drive's file may still answer fstat.
+        bool isExhausted() override        { return failed || position >= getTotalLength(); }
         juce::int64 getPosition() override { return position; }
         bool setPosition (juce::int64 newPosition) override
         {
@@ -91,7 +93,7 @@ namespace zynforge::uncached
             failed = failed || stream->getStatus().failed();
             return n;
         }
-        bool isExhausted() override        { return stream->isExhausted(); }
+        bool isExhausted() override        { return failed || stream->isExhausted(); }
         juce::int64 getPosition() override { return stream->getPosition(); }
         bool setPosition (juce::int64 newPosition) override { return stream->setPosition (newPosition); }
        #endif
