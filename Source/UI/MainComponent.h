@@ -289,6 +289,11 @@ private:
     // now whether a take started. It waits out a save in flight this long.
     static constexpr int kRemoteRecordSaveWaitMs = 1500;
     bool waitOutMetadataSaves (int timeoutMs);
+    // Before a session is opened or made (SES-02): true when no session file
+    // work is running. A plain save in flight is waited out, as a remote RECORD
+    // waits for one; a session job, a STOP's save or a save stuck on its drive
+    // still holds it, and the caller refuses.
+    bool sessionIoSettledForSwitch();
     // Why RECORD can't start while a stop, a save or a session job holds it.
     juce::String recordBlockedReason (bool remote) const;
     juce::uint64 metadataRevision = 0;

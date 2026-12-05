@@ -484,6 +484,26 @@ public:
             expect (host.main.engine.getActiveSessionDir() == a.dir);
             expect (host.main.sessionCreateFailureMessage().containsIgnoreCase ("wait"), host.main.sessionCreateFailureMessage());
         }
+
+        beginTest ("Open and New Session right after a plain save wait it out and go ahead");
+        {
+            Folder a ("A"); writeSavedShow (a); expect (writeAudio (a.track (1)));
+            Folder b ("B"); writeSavedShow (b); expect (writeAudio (b.track (1)));
+            Host host (a);
+            expect (host.main.engine.getActiveSessionDir() == a.dir, "setup: " + host.status());
+
+            host.main.enqueueMetadataSave (a.dir, {});   // Cmd+S, an autosave, a layout save
+            expect (host.main.sessionIoBusy.load(), "setup: the save is not in flight");
+            host.main.completeOpenFolder (b.dir);
+            expect (host.main.engine.getActiveSessionDir() == b.dir,
+                    "Open right after a save was refused: " + host.status());
+
+            host.main.enqueueMetadataSave (b.dir, {});
+            expect (host.main.sessionIoBusy.load(), "setup: the second save is not in flight");
+            const auto made = host.main.createSessionFolderStructure (host.next());
+            expect (made.isDirectory(), "New Session right after a save was refused: "
+                                        + host.main.sessionCreateFailureMessage());
+        }
     }
 
     // ── SES-05 ─────────────────────────────────────────────────────────

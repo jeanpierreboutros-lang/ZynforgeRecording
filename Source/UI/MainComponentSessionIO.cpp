@@ -198,8 +198,9 @@ int MainComponent::openSessionFolder (const juce::File& dir, bool reload)
     { showStatus ("Wait for recording finalization before switching sessions"); return -1; }
     // A save writing now would be reported as failed once the session changed,
     // and a song export renders from whatever session is open (SES-02). Finder's
-    // way in (openSessionDocument) already waited; every way does now.
-    if (sessionIoBusy.load())
+    // way in (openSessionDocument) already waited; every way does now. A plain
+    // save in flight is waited out first: an open right after a save is normal.
+    if (! sessionIoSettledForSwitch())
     { showStatus ("Wait for the session file operation to finish -- nothing was opened"); return -1; }
     if (! dir.isDirectory()) return 0;
     // Every way in (File > Open, Finder, the Welcome, the launch reopen, a
@@ -926,6 +927,16 @@ bool MainComponent::waitOutMetadataSaves (int timeoutMs)
     if (! metadataWriter.waitUntilIdle (timeoutMs)) return false;
     metadataDeliveries->runAll();
     return pendingMetadataSaves == 0;
+}
+
+// Message thread. A save's own completion (Save & Continue's) may call this
+// while another save is queued; that one is waited out here too.
+bool MainComponent::sessionIoSettledForSwitch()
+{
+    if (! sessionIoBusy.load()) return true;
+    if (pendingMetadataSaves > 0 && ! captureMetadataPending)
+        waitOutMetadataSaves (kRemoteRecordSaveWaitMs);
+    return ! sessionIoBusy.load();
 }
 
 void MainComponent::requestUILayoutSave()
@@ -3119,8 +3130,8 @@ juce::File MainComponent::createSessionFolderStructure (const zynforge::NewSessi
     if (engine.isRecording() || engine.isCaptureFinalizing())
         return {};
     // A save or a session job running now would land in, or render from, the
-    // session this replaces (SES-02).
-    if (sessionIoBusy.load())
+    // session this replaces (SES-02). A plain save in flight is waited out.
+    if (! sessionIoSettledForSwitch())
     {
         sessionCreateRefusal = "Wait for the session file operation to finish -- the new session was not created";
         return {};
