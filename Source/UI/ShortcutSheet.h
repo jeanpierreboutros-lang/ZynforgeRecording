@@ -100,7 +100,11 @@ namespace zynforge::shortcuts
                 { "Ctrl + 4", "Snap to markers on / off", { key ('4', ctrl) } },
                 { "Cmd + ]  /  Cmd + [", "Zoom the timeline in / out", { key (']', cmd), key ('[', cmd) }, View::Edit },
                 { "Option + 1 - 4", "Recall EDIT zoom preset 1 - 4", range ('1', '4', alt) },
-                { "Option + Shift + 1 - 4", "Store the EDIT zoom as preset 1 - 4", range ('1', '4', alt | shift) },
+                // Shift turns a US digit row into ! @ # $, and that is the key
+                // macOS reports; a layout whose shifted row is digits sends those.
+                { "Option + Shift + 1 - 4", "Store the EDIT zoom as preset 1 - 4",
+                  { key ('!', alt | shift), key ('@', alt | shift), key ('#', alt | shift), key ('$', alt | shift),
+                    key ('1', alt | shift), key ('2', alt | shift), key ('3', alt | shift), key ('4', alt | shift) } },
             }},
             { "Edit view mouse", {
                 { "Right-click channel name", "Lane shows waveform or markers / Row size / Delete Channel" },

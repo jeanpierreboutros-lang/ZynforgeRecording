@@ -339,10 +339,26 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component*)
     // keystroke instead of dragging the zoom slider every time.
     // Backed by appProps so presets survive relaunch.
     {
-        const int code = key.getKeyCode();
-        if (code >= '1' && code <= '4' && key.getModifiers().isAltDown())
+        // With Shift held, macOS names the key by its shifted character: the
+        // digit row reads ! @ # $ on a US layout and ! " (pound) $ on a UK
+        // one, so the store knows those as the digits they are.
+        const auto digitOf = [] (const juce::KeyPress& k)
         {
-            const int slot = code - '0';   // 1..4
+            const int code = k.getKeyCode();
+            if (code >= '1' && code <= '4') return code - '0';
+            if (! k.getModifiers().isShiftDown()) return 0;
+            switch (code)
+            {
+                case '!':            return 1;
+                case '@': case '"':  return 2;
+                case '#': case 0xa3: return 3;   // 0xa3: the pound sign
+                case '$':            return 4;
+                default:             return 0;
+            }
+        };
+        const int slot = digitOf (key);   // 1..4; 0 = not this key
+        if (slot > 0 && key.getModifiers().isAltDown())
+        {
             const auto storeKey  = "editZoomPreset_" + juce::String (slot);
             if (auto* props = engine.getAppProps())
             {
@@ -368,7 +384,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component*)
                         else
                         {
                             showStatus ("No EDIT zoom preset " + juce::String (slot)
-                                        + " -- store one with Alt+Shift+" + juce::String (slot));
+                                        + " -- store one with Option+Shift+" + juce::String (slot));
                         }
                     }
                 }
