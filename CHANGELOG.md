@@ -17,8 +17,95 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Changed — backup and mirror drives belong to the session they were picked in, 2026-12-05
+- **Drives picked before the session is made now stay with it.** The 2026-12-04 change cleared the backup and mirrors on every New Session, so drives picked with no session open (Backup & Mirror Drives has a mode for exactly that) were wiped by the next New Session, with only BACKUP OFF to show it. Now Apply in Backup & Mirror Drives (the BACKUP button, or pre-flight's Fix) records whose drives they are: the open session's, or the next session's when none is open. A new session keeps drives picked for the next session and clears drives picked for an earlier one, and the status line says "backup and mirror drives cleared -- pick this show's drives".
+- **Every way a new session folder is made follows the same rule:** File ▸ New Session (dialog, Welcome, CSV, template, console), a RECORD with no session open (from the Mac, a desk or the twin), Import with no session, and Save As with no session. Before, the last three kept the last show's drives. Settings from an older build count as an earlier session's, so they are cleared once. Opening a session still keeps the drives.
+- To carry the last show's drives into the next session on purpose, close the session and press Apply in Backup & Mirror Drives. See *Backup and mirror drives belong to the session they were picked in* in [decisions.md](decisions.md).
+
+### Changed — what to know, 2026-12-05 review
+- **Paste writes over what is under it**, as Duplicate already did, in one undo step; refused over a locked clip. A paste onto a recorded strip used to play both clips summed (+6 dB or a comb) in VSC and every export. To layer two takes, use two strips.
+- **Link to next channel, Unlink and the PATCH ST pill refuse a strip that already has audio**, with Convert to Stereo's wording, because the next RECORD refused the take in the other layout. Add a stereo (or mono) channel for the next take instead. Strips with no audio, and a link that puts strips back on their take files' layout, still work.
+- **A grouped strip follows a clip edit only where its clip lines up** with the edited one; otherwise it is left alone and the status line counts the strips skipped. Before, a 2 s clip edit could move, trim, fade or delete a grouped strip's whole-song clip.
+- **The interface is never re-clocked for a monitor output.** An output that can't run at the interface's rate (an HDMI display or AirPods beside a 96 kHz interface) is left off, and the status line says so, until the rates match or another output is picked in DEVICE.
+- **The capture helper rides through a device restart in place** like the app without it: up to 5 s of silence, counted as missed, instead of an ended take.
+- **16-bit exports are dithered** (TPDF), from 24-bit or float takes, any rate change and every song render. 24-bit and float exports stay bit-exact.
+- **Generic OSC RECORD, PLAY and SCENE need a value**, as STOP already did: sent with the token alone they are refused and the status line says so. Set every tablet button to send 1 on press.
+- **Allen & Heath scene numbers include the bank**, so scene 129 and up mark the right scene. Not yet checked on a desk.
+- See *The 2026-12-04 review fix round* in [decisions.md](decisions.md) for the choices behind these.
+
+### Fixed — the 2026-12-04 review: 63 findings, 2026-12-05
+A seventh whole-codebase review found 63 issues (0 critical, 6 high, 20 medium, 37 low); all are fixed, each with a test that failed first, except where only hardware can show it (see *2026-12-05 fix round* in [FIELD-TEST.md](FIELD-TEST.md)).
+
+**Recording**
+- **StereoMix.wav keeps the tracks' clock.** When the session drive paused for more than about 0.7 s, the mix dropped blocks with nothing in their place and ran early for the rest of the take. Its queue now holds 20 s; a longer pause leaves silence in its place, and the banner says `STEREO MIX HOLE` with its length.
+- **A punch never makes a backup delete punch audio.** If the session drive failed a punch, the backup and mirrors deleted the punch they had recorded. Every drive now keeps its pre-punch take and archives its punch audio in Session File Backups, and a copy that kept its pre-punch take says why instead of calling it "a gap".
+- Session Format & Recording applied while the last take is still being saved used to close as if it worked and change nothing. It now stays open and says to apply again once the save is done.
+- A session whose strip move was cut short by a crash opens again after the session folder was moved, renamed or opened on another Mac.
+- A FLAC take a crash left unfinished is counted when the session opens, and on a drive that can't be written it opens without freezing the window.
+
+**Device and the capture helper**
+- A monitor output that could not run at the interface's rate moved the interface to another rate at launch (and ended a helper take rolling on it). The interface now opens alone; see *Changed* above.
+- A monitor output lost in a take that then ended as a device loss comes back after the take.
+- DEVICE's Apply is greyed during a take. After a ride-through, Apply no longer saves "no output" or stops the monitor output coming back.
+- The capture helper no longer ends a take on a device restart in place (Dante Virtual Soundcard reconfigured, a clock re-lock).
+- A helper that died just as STOP began could leave "Stopping..." up for 10 minutes. It no longer can.
+- A desk or tablet RECORD sent while the helper was still closing the last take was answered as started and recorded nothing. It is refused, and the banner says to RECORD again once the take has closed.
+- **Twin:** a leader take started while the link was down is re-linked when it comes back, so the leader's STOP stops the follower. A locked follower in helper mode whose own STOP is closing answers the leader's STOP truly, not "locked".
+
+**Playback**
+- **A FLAC session on a drive that dies no longer hangs the app.** The reader looped for ever, so STOP, Open and Quit hung and only a force-quit worked. Tracks now go silent and the app keeps answering.
+- With a 4096 buffer or larger, a clip starting just after a locate, PLAY from a marker or a loop wrap no longer loses its first block.
+- The last strip still shows when two take files claim it.
+- A single-file FLAC take over 2 GiB draws the right waveform at deep zoom.
+
+**EDIT**
+- **The crossfade handle no longer fades a grouped strip's whole clip.** A grouped strip gets the crossfade only where its own two clips make one; otherwise it is left alone and counted.
+- All lanes redraw at once after undo, redo and group edits; before, other lanes kept drawing the old clips while stopped.
+- During a take, the EDIT row's M, S and I work, a meter click clears its clip, and R and the routing boxes say why they wait.
+- Consolidate refused by a locked clip says "A locked clip is in the range -- unlock it first", not "Consolidation failed".
+- A pasted clip's waveform redraws after a punch rewrites its file.
+- At fit zoom the session's end no longer hides under the scrollbar.
+
+**Mixer and cues**
+- **With the capture helper, a cue recalled while the helper closes a STOPped take holds its arms and inputs** until the save ends. They were dropped, the status line said "held -- recording", and the next take recorded the last song's arms and inputs.
+- Update or + Cue while a recalled cue's inputs are held stores the held inputs, not the last song's.
+- A cue recalled on a smaller prep interface no longer moves a stereo pair's saved patch.
+- Clearing a clip on one meter clears it in the MIXER, the meterbridge and EDIT alike.
+- Shift- or Cmd-click on a strip's background toggles it once, so multi-select sticks. A right-click on a strip or on the setlist bar opens one menu; a second menu's pick used to repeat Delete Channel or Delete cue.
+- The MIXER's R pressed during a take says "Stop recording before changing record arms", as EDIT's does.
+
+**Console, remotes and surfaces**
+- Setting the Mac's clock no longer stops X32 renewals and scene markers or raises a false CONSOLE NOT ANSWERING: the link times itself with the monotonic clock.
+- Desk names, Trim-Follow, and Generic colour, mute and arm go to the strip patched to that desk channel. On a smaller prep device every strip used to get desk channel 1's or 2's name.
+- Refused remote commands say why: a Generic PLAY or STOP the recorder refuses, a remote RECORD during a punch's pre-roll or post-roll, a tablet arm and a Mackie ARM during a take.
+- A Mackie surface that is power-cycled or replugged gets its lights, names and faders back, and its time display counts during a take.
+- Every OSC panel shows the port the listener is really on, and Apply on any of them moves it.
+
+**Sessions and backup drives**
+- The Backup & Mirror Drives dialog opens once, and refuses to write the last show's drives back over a New Session made behind it.
+- A red BACKUP ! from the last take's failed backup clears when a session is made or opened, or another backup folder is picked.
+- Open and New Session during a session save wait it out, and during a session job refuse and say so, instead of reporting a false AUTO-SAVE FAILED (and a song export started then could render the new session into the old one's files).
+- A Save As, Move or Handoff "needs a decision" question no longer holds off a take or a Quit: RECORD or Quit answers it Cancel.
+- File ▸ New Session stays open with what was typed when Create is refused.
+- A mirror folder on a drive that can't be written is refused when it is picked.
+- "Backup off" says when a mirror still copies the takes.
+
+**Main window, pre-flight and exports**
+- A failed or stuck marker save is kept, said once in red, retried every 5 s and at quit, and its landing is said. A stuck save on one dead drive no longer stops markers saving for every other session.
+- A SMART warning about the internal disk stays up when RECORD makes a new session folder there.
+- Pre-flight with the open session's drive unplugged says the folder is missing and to reconnect it (it said "no session"); before the sessions folder exists, Disk free reads the drive it will be on (it said 0.0 GB in red).
+- Option+Shift+1-4 stores an EDIT zoom preset on US and UK keyboards.
+- "Tap STOP again" no longer throws away an error toast it covered.
+- The song export status line lists every warning, not only CLIPPED. Detect Songs skips muted and zero-length clips instead of failing. The QC noise floor no longer reads -120 dBFS on takes with silent lead-ins.
+- QC and Detect Songs show progress on the status line and can be cancelled from the File menu.
+- The Quick Start tour names Option+R for arming the selected strips.
+- Quitting with Backup & Mirror Drives open no longer leaves the panel reading the closed window's engine (found by ASan on the merge).
+
+**Tools**
+- `tools/verify_take.sh` no longer calls a take with an accented strip name an "unlisted take file" on exFAT or HFS+.
+
 ### Changed — a new session starts with no backup drive, 2026-12-04
-- **New Session clears the backup and mirror drives.** They were app-wide settings, so a new session kept writing its copies to the previous show's backup drive. Every New Session path (dialog, Welcome, CSV, template, console) now starts with BACKUP OFF and no mirrors, so you pick this show's drive. Only the setting is cleared: nothing on the old drive is deleted. A refused New Session and opening an existing session keep the drives as they were.
+- **New Session clears the backup and mirror drives.** They were app-wide settings, so a new session kept writing its copies to the previous show's backup drive. Every New Session path (dialog, Welcome, CSV, template, console) now starts with BACKUP OFF and no mirrors, so you pick this show's drive. Only the setting is cleared: nothing on the old drive is deleted. A refused New Session and opening an existing session keep the drives as they were. (Reworked on 2026-12-05, above: drives picked with no session open now stay with the next session.)
 
 ### Fixed — the 2026-11-24 review: 41 findings, 2026-11-24
 A sixth whole-codebase review found 41 issues (0 critical, 4 high, 17 medium, 20 low); all are fixed, each with a test that failed first. See the top ADR of [decisions.md](decisions.md).

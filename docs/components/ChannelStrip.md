@@ -56,7 +56,7 @@ ChannelStrip (int index, TrackState& state,
 
 ## States
 
-The host wires `canOpenColourPicker` the same way: the swatch picker is modal and would stand in front of STOP, so it refuses during a take ("Colours wait until the take has stopped"), and a picker already open closes for a take keeping the colour already applied. The host wires `canChangeArm` to recording eligibility. If a take is active (local or daemon), an arm click is refused and the toggle is restored to the actual state; `onAfterArmedToggle` is not a way to bypass this guard. The recorder independently freezes capture participation at take start. Before a track-count shrink, the host condemns strips, edit rows and floating meters before releasing `TrackState` references. A condemned strip never comes back: `condemnAllStrips` sets `lastTrackCount = -1`, so the next tick rebuilds the strips even when a refused session open left the count unchanged.
+The host wires `canOpenColourPicker` the same way: the swatch picker is modal and would stand in front of STOP, so it refuses during a take ("Colours wait until the take has stopped"), and a picker already open closes for a take keeping the colour already applied. The host wires `canChangeArm` to recording eligibility. If a take is active (local or daemon), an arm click is refused and the toggle is restored to the actual state, and the status line says "Stop recording before changing record arms", as the EDIT row's R does (2026-12-05); `onAfterArmedToggle` is not a way to bypass this guard. The recorder independently freezes capture participation at take start. Before a track-count shrink, the host condemns strips, edit rows and floating meters before releasing `TrackState` references. A condemned strip never comes back: `condemnAllStrips` sets `lastTrackCount = -1`, so the next tick rebuilds the strips even when a refused session open left the count unchanged.
 
 | State | Visual | Behaviour |
 |---|---|---|
@@ -100,7 +100,9 @@ through `SpectrumBands.h`; reading the producer-owned buffer while false is inva
 
 ## Right-click menu
 
-Surfaces the per-strip actions that don't fit in the strip header: Rename, Add channel, Delete channel, Link/Unlink stereo pair, Change/Reset colour, Reset name, Send to STREAM bus, Mute physical output, Assign to Edit Group submenu. STREAM-send and physical-output-mute state are session-authoritative: they persist in `session_mix.json`, reset on session replacement, and participate in mixer undo like the visible fader/pan/mute controls.
+Surfaces the per-strip actions that don't fit in the strip header: Rename, Add channel, Delete channel, Link/Unlink stereo pair, Change/Reset colour, Reset name, Send to STREAM bus, Mute physical output, Assign to Edit Group submenu. Link and Unlink are refused, on the status line, when either strip already has audio, unless the change puts the strips back on their take files' layout (`AudioEngine::stereoLinkRefusal`, 2026-12-05).
+
+The strip hears presses on its controls because it listens to each CHILD (`child->addMouseListener (this, true)` in the constructor), never to itself: JUCE hands a component's own listeners every event it just had, so a self-listener ran `mouseDown` twice for a press on the strip's own area (a Shift/Cmd-click toggled the selection back; a right-click opened two menus, 2026-12-05). A child added after the constructor must be registered the same way. One press on the strip background toggles the selection once, and one right-click opens one menu. STREAM-send and physical-output-mute state are session-authoritative: they persist in `session_mix.json`, reset on session replacement, and participate in mixer undo like the visible fader/pan/mute controls.
 
 ## Accessibility
 

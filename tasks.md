@@ -1,11 +1,45 @@
 # Project Tasks
 
+## Bug audit, 2026-12-04 (fixed 2026-12-05)
+
+A seventh whole-codebase review at `920fa17` (eleven read-only reviewers, all 196 production source files) made 63 findings: 0 critical, 6 high, 20 medium, 37 low. The register is `ZynforgeRecording-audit-2026-12-04.md` beside the repository; never commit it, the repository is public. The owner said "Fix all" without answering the audit's eight questions, so the lead made those calls (the top two ADRs of [decisions.md](decisions.md)). Eight fixers worked on worktree branches, each finding tested red first, merged on `integrate/fix-2026-12-05` with two lead commits. Details are in CHANGELOG *Fixed — the 2026-12-04 review* and testing.md.
+
+- [x] High: PLAY-01 (a FLAC session on a dying drive hung the app), EDIT-01 (a crossfade faded a grouped strip's whole clip), MIX-02 (Link on a recorded strip made the next RECORD refuse), ENG-01 (a monitor output re-clocked the interface), MIX-01 and HELP-01 (helper mode: a cue during the helper's STOP dropped arms and inputs; a device restart in place ended the take).
+- [x] fcb4129 rework: SES-01, SES-04, DLG-02, MAIN-02 (with DLG-06): copy drives belong to the session they were picked in, on every route that makes a session folder; the dialog is single-instance and never writes stale drives; BACKUP ! resets with the session.
+- [x] Recording: CAP-01 (StereoMix hole kept in time), CAP-02 (copies never delete a punch the primary failed), CAP-03 (Session Format & Recording during a save says so), CAP-04 (relative strip-move journals), CAP-05 (a copy's kept take says why).
+- [x] Device and helper: ENG-02 (monitor output back after a loss), DLG-03 (DEVICE Apply during a take), HELP-02 (a dropped link wakes a waiting STOP), HELP-03 (a twin take started with the link down is re-linked), HELP-04 (a locked helper follower answers STOP truly), MAIN-01 (remote RECORD while the helper stops).
+- [x] Playback: PLAY-02 (Paste overwrites), PLAY-03 (first block after a jump at large buffers), PLAY-04 (a clashing top strip counts), PLAY-05 (FLAC over 2 GiB at deep zoom).
+- [x] EDIT: EDIT-02 (lanes repaint), EDIT-03 (peers follow only lined-up clips), EDIT-04 (row controls during a take), EDIT-05 (Consolidate lock message), EDIT-06 (pasted clip peaks after a punch), EDIT-07 (fit width).
+- [x] Mixer and cues: MIX-03 (+ Cue / Update store held inputs), MIX-04 (one clip pip for all views), MIX-05 (cue recall keeps the pair's patch), MIX-06 and DLG-01 (one press, one menu, on strips and the setlist bar).
+- [x] Console and remotes: NET-01 (monotonic link clock), NET-02 (desk channels by saved patch), NET-03 (A&H Bank Select), NET-04 and NET-05 (refused remote commands say why), NET-06 (a returning Mackie surface is refreshed), NET-07 (MCU time display during a take), NET-08 (OSC panel shows the live port).
+- [x] Sessions: SES-02 (Open and New wait for a save), SES-03 (`verify_take.sh` and accented names), SES-05 (a Save As question no longer holds a take or Quit), SES-06 (crashed FLAC counted, never decoded whole), DLG-05 (New Session stays open when refused), DLG-07 (read-only mirror refused at pick), MAIN-07 ("Backup off" names the mirrors).
+- [x] Main window and exports: MAIN-03 (SMART by volume id), MAIN-04 and MAIN-05 (pre-flight with a missing or not-yet-made folder), MAIN-06 (Option+Shift+1-4 on US/UK), MAIN-08 (tour names Option+R), DLG-04 (an error toast survives Tap STOP again), EXP-01 (marker saves kept, said and retried), EXP-02 (song export lists every warning), EXP-03 (Detect Songs skips muted clips), EXP-04 (QC floor ignores digital silence), EXP-05 (16-bit dither), EXP-06 (QC and Detect Songs cancel and progress).
+- [x] Lead, on the merge: a mixer undo or redo keeps a stereo link the strips' audio was recorded in, and says so (`63b387b`, closes MIX-02's leftover); the MIXER's R pressed during a take says why, as EDIT's does (`aa63796`); Open and New Session wait out a plain save in flight instead of refusing (`f5d4944`: SES-02's first guard refused an open after any save, and broke *EDIT row fixes*); Backup & Mirror Drives closes with the main window (`329fa25`: ASan found its timer reading a window already gone).
+- [x] Lead: full runs on `329fa25`: Release 2334 / 0, ASan/UBSan 2334 / 0 with no reports, TSan 2334 / 0 with no reports. Pushed; CI runs on that push (GitHub Actions). Installed `329fa25` on the development Mac (INSTALL.md; not opened yet, so its first launch asks for the microphone). The Mac mini still has `281c6c0`.
+- [x] CI on `f5d4944` failed only the DLG-01 setlist-bar test on the runner's narrower virtual display; the test now fits its bar to the display.
+- [ ] Owner: review the top two ADRs of [decisions.md](decisions.md): copy-drive ownership, no re-clock for a monitor output, helper ride-through, Paste overwrites, 16-bit TPDF dither, edit-group peers follow only lined-up clips, Link/Unlink refused on strips with audio (with the layout-restoring exception; reverting `dcb4ba5` alone gives the literal rule, and *EDIT row fixes* then needs its fixture to link through the engine), monotonic console clock, A&H Bank Select.
+- [ ] Owner: run *2026-12-05 fix round* in [FIELD-TEST.md](FIELD-TEST.md) on the show rig, and the rehearsal take in SHOW-READINESS.md.
+- [ ] Owner: set every tablet button that sends `/zynforge/record`, `/zynforge/play` or `/zynforge/scene` to send a value (1 on press); with the token alone they are now refused.
+
+Left over (found while fixing):
+- [ ] HELP-01: the helper relies on JUCE's own in-place restart; a device that comes back as a new device object within the 5 s grace still ends the helper's take. A loss reported from CoreAudio's thread now ends the take up to 5 s later than before.
+- [ ] ENG-01: the DEVICE panel's own picks are not checked against the input's rate, and neither is JUCE's fallback to the default pair when the chosen devices are missing.
+- [ ] MAIN-06: keyboard layouts other than US and UK (German, Spanish, ...) are not mapped for Option+Shift+1-4; AZERTY already works.
+- [ ] EXP-01: Cmd+S does not itself retry an owed marker save (the 5 s retry and quit do), and a session-backup snapshot taken while a marker save is owed can copy the older `markers.json`.
+- [ ] EXP-05: the export dialog does not say a 16-bit export is dithered.
+- [ ] PLAY-03: with buffers above about 9000 samples a loop's wrap cue can still be missed and the wrap holds briefly (as before the fix).
+- [ ] NET-08: when another app holds the OSC port the listener stays off (red text); there is no fall-back port.
+- [ ] NET-02: strips whose saved patch is past the open device's inputs are not skipped: they take the desk channel of their saved request. A choice; confirm on a prep laptop.
+- [ ] Look at on screen (tested headless only): the Session Format & Recording red footer (CAP-03), the `STEREO MIX HOLE` banner (CAP-01), the A&H scene numbers (no desk here).
+- [ ] Flaky under load (seen by several teams, also on code they did not touch): *Take names fixes 2026-11-16* (two groups move strips right after a take without `waitForReportHashes`, refused "integrity hashes are still being written"); *Main window fixes / The strip menu's Delete asks first* ("Delete did not delete"); *Capture repairs / A backup unplugged while its files are hashed* (7, then 3 failures under load, then 0). Make each wait for the hash pass.
+- [ ] Gate rules the teams suggested, not yet in `tools/invariants_audit.sh`: no `addMouseListener (this, true)` in Source/UI; no `currentTimeMillis` in ConsoleLink.cpp; no `listenedInput` in `setDeskChannelGain` or `forStripsHearing`; `openPlaybackReader` calls `watchAudio`; ScanInput.h uses `undoFlacIntSeek`; `openChosenDevice` and `reopenChosenDevice` call `outputTakesInputRate`; no `snapshotStrip (` outside `snapshotForCue` in MainComponentCues.cpp; every `connected.store (false)` in CaptureLink.cpp outside `disconnect()` sits under `replyLock`; a `createSessionFolderStructure` success status goes through `newSessionStatus`; no `setBackupDirectory ({})` / `setMirrors ({})` pair outside `clearCopyDrives`.
+
 ## New session clears the backup drive, 2026-12-04
 
-- [x] File > New Session (dialog, Welcome, CSV, template, console) starts with no backup and no mirror; nothing on the old drives is touched; a refused New Session and Open keep them (top ADR of decisions.md).
+- [x] File > New Session (dialog, Welcome, CSV, template, console) starts with no backup and no mirror; nothing on the old drives is touched; a refused New Session and Open keep them (ADR of 2026-12-04 in decisions.md). Reworked 2026-12-05: drives picked with no session open are kept by the next new session (see *Bug audit, 2026-12-04* above).
 - [ ] Flaky under full-suite load: *Main window fixes / The strip menu's Delete asks first* failed once ("Delete did not delete") in the 2026-12-04 full run, passed 3 of 3 alone. Likely the delete waiting on the base take's background hash pass; make the test wait for the hashes, as other tests do.
 - [x] Installed `fcb4129` on the development Mac on 2026-12-04; `4e0afa7` is in the Trash (INSTALL.md).
-- [ ] Owner: after File > New Session, pick this show's backup drive (BACKUP OFF and pre-flight's red Backup row say so until then).
+- [ ] Owner: pick each show's backup and mirror drives either with no session open, before making its session (the new session then keeps them), or after making it. Drives picked inside the last session are cleared by the next new session; the status line says so, and BACKUP OFF and pre-flight's red Backup row show it until new ones are picked (reworked 2026-12-05).
 
 ## Bug audit, 2026-11-22
 
@@ -54,7 +88,7 @@ A sixth whole-codebase review at `b3810ac` made 41 findings (0 critical, 4 high,
 - [x] Installed `4e0afa7` on the development Mac on 2026-11-24; older versions are in the Trash (INSTALL.md).
 - [ ] Owner: run *2026-11-24 fix round* in [FIELD-TEST.md](FIELD-TEST.md) and the rehearsal take in SHOW-READINESS.md *Before the next show* on the show rig.
 - [ ] The Mac mini still has `281c6c0`, which has the 72-second SMART fork bug: do not record on it until it gets `4e0afa7` or later.
-- [ ] Left as found (out of scope): a twin follower's own failed STOP that finished before the leader's STOP still reads "stopped" on the leader; a cue recalled during a save loses its playhead move; in helper mode a cue recalled during the helper's STOP wait takes the during-take path; a StereoMix try-lock miss near STOP drops that block from the mix; Cmd+X on a range clears the range current at its answer; `askChildrenToExit` signals every helper child after a failed launch.
+- [ ] Left as found (out of scope): a twin follower's own failed STOP that finished before the leader's STOP still reads "stopped" on the leader; a cue recalled during a save loses its playhead move; in helper mode a cue recalled during the helper's STOP wait takes the during-take path (fixed 2026-12-05, MIX-01); a StereoMix try-lock miss near STOP drops that block from the mix; Cmd+X on a range clears the range current at its answer; `askChildrenToExit` signals every helper child after a failed launch.
 
 ## Second real show, 2026-11-23
 

@@ -1,4 +1,4 @@
-# ZynForge Recording — Field-Test Checklist (updated 2026-12-04)
+# ZynForge Recording — Field-Test Checklist (updated 2026-12-05)
 
 Run this with a real audio interface and disposable sessions. Basic smoke checks are separate from the multi-hour soak, which ends only when someone presses STOP twice: nothing stops it unattended. Tick boxes only after performing them; the failure column tells you when to stop and report. The development Mac has `eca170e`, the Mac mini and the current DMG have `281c6c0`, all protocol 4, and `main` (now on JUCE 8.0.17-security) is ahead of both: unless a section says otherwise, a check describes `main`. Automated results are in [testing.md](testing.md). Physical capture is not yet accepted. The [installation record](INSTALL.md) contains the current DMG and hashes. The planned SD5 / 56-input / 48 kHz / two-hour show's three-hour acceptance test is defined in [SHOW-READINESS.md](SHOW-READINESS.md) and has not yet run on this build. See the [55-channel long-take evidence](docs/history/FIELD-TEST-2026-10-01.md).
 
@@ -8,11 +8,72 @@ Never force-quit, unplug hardware or delete sessions during production recording
 
 ---
 
+## 2026-12-05 fix round — not yet performed
+
+The fixes for the 63 findings of the 2026-12-04 review, on the build installed after it (INSTALL.md). Disposable sessions and folders; the steps that pull drives or cables need a recovery plan. Steps marked optional are covered headless and only worth doing when the hardware is at hand.
+
+### Backup and mirror drives (they belong to the session they were picked in)
+- [ ] 🟥 **Picked before the session: kept.** Close Session. BACKUP: pick a backup and a mirror, Apply. File ▸ New Session ▸ Create: BACKUP still reads BACKUP, and the dialog lists both drives.
+- [ ] 🟥 **Picked inside the last session: cleared.** With that session open, File ▸ New Session again: BACKUP OFF, and the status line ends "backup and mirror drives cleared -- pick this show's drives".
+- [ ] 🟥 **RECORD with no session open.** Close Session, with drives set while a session was open. Press RECORD on the desk (or the twin): the take rolls with BACKUP OFF and the status line says the drives were cleared. Repeat after picking the drives with no session open: the take writes to them.
+- [ ] 🟧 **No stale write-back.** Open BACKUP, then pick File ▸ New Session from the menu bar behind it and Create. Back in BACKUP press Apply: it refuses, says the session or its drives changed, and shows no drives; BACKUP stays OFF.
+- [ ] 🟨 **One window.** Pick BACKUP twice from the menu bar: one window.
+- [ ] 🟨 **BACKUP ! clears.** After a take with BACKUP ! (pull the backup drive mid-take), pick a new backup folder: the chip goes to BACKUP within a few seconds. Same after New Session.
+- [ ] 🟨 **Read-only mirror.** Pick a mirror folder on an NTFS drive or a locked card: refused at once ("Mirror folder is not writable"), and the row keeps its old folder. With a mirror set, turn the backup off with ×: the status line says the mirror still copies the takes.
+
+### Recording and copies
+- [ ] 🟥 **StereoMix through a long drive pause.** Record with StereoMix on, primary on a USB SSD. Pull its cable for about 25 s mid-take (or fill its cache with a large copy), then reconnect before the primary's buffer is used up. The banner shows `STEREO MIX HOLE` about 5 s long; after STOP, StereoMix.wav is as long as strip 1's take file, and a click or count-in after the hole lines up with the tracks in a DAW.
+- [ ] 🟥 **Punch on a filling session drive.** A punch with a backup, primary on a nearly full small volume (a disk image of a few MB is enough), filled until a track's punch write fails at once. The backup's `Session File Backups/Unspliced Punch *` holds that track's punch audio, every drive's take is unchanged, and the banner says "Punch discarded: writing it to the session drive failed...". Optional: a mirror on a USB stick filled to its last few KB, then a punch: its line says "could not be created on its drive" or "writing its punch failed on its drive", never "gap".
+- [ ] 🟨 **Session Format during a save.** Record a take with a punch, press STOP, open Session ▸ Session Format & Recording at once, switch to FLAC, Apply: a red footer line says the last take is still being saved and the dialog stays open. Apply again after the save: FLAC is taken.
+- [ ] 🟧 **Crashed FLAC on a locked card.** Kill the app mid-take with FLAC capture (disposable rig), lock the card (or make the folder read-only), open the session: the warning toast names the FLAC take, the window does not freeze, and the take plays to its end.
+- [ ] ⬜ Optional: **strip move after a rename.** Kill the app with `kill -9` during a long strip move on a large session, rename the session folder in Finder, reopen it: it opens with the old order.
+
+### Device and the capture helper
+- [ ] 🟥 **No re-clock for a monitor output.** Interface at 96 kHz (HDSPe or DVS) as input, an HDMI display or AirPods (48 kHz at most) as the chosen output. Quit and relaunch: the interface stays at 96 kHz (Audio MIDI Setup / the desk), the status line names the output and the rate, and there is no monitor output. Set the interface to 48 kHz: within a few seconds the output comes back. Repeat with the helper rolling a take while the window relaunches: the helper's take keeps rolling.
+- [ ] 🟥 **Helper rides through a restart.** Helper on, take rolling on DVS. Change a DVS setting that restarts it (latency, channel count kept), or re-lock the interface's clock: the take keeps rolling, the banner says restarted with N s of silence, and STOP gives a clean take with the gap in the report. Change DVS's channel count instead: the take ends after about 5 s with the device-loss message. Unplug a USB interface: the take ends at once.
+- [ ] 🟧 **DEVICE during a take.** During a take pull the headphones (the take rides through), open DEVICE: Apply is grey; press Return: the panel says to stop the take. Cancel. STOP, replug the headphones: the monitor output comes back by itself. Then press Apply with the panel untouched after a ride-through and relaunch: the headphones are still the chosen output.
+- [ ] 🟧 **Remote RECORD while the helper stops.** Helper mode, a take on a slow exFAT drive with 50+ tracks. STOP twice, then within the second or two the helper takes to close, press RECORD on the desk macro or tablet: the banner shows "Remote RECORD refused -- the previous take is still stopping..." and the desk's RECORD lamp does not light. Press again after the files close: the next take starts.
+- [ ] 🟧 **Twin re-link.** Two Macs linked, take A rolling on both. Pull the network cable; on the leader STOP, then RECORD (take B). Replug: the leader says the follower's take is now linked; STOP on the leader stops the follower, whose STOP result is shown.
+- [ ] 🟨 **Locked helper follower.** Follower in helper mode with LOCK on. STOP on the follower and, while it closes, STOP on the leader: the leader shows the follower's real outcome, not "session is locked".
+- [ ] ⬜ Optional: an aggregate with a member that can be pulled, headphones as output. Pull the headphones, then the member, during a take; let it end as a loss; replug both: the headphones come back within a few seconds.
+
+### Playback
+- [ ] 🟥 **FLAC session on a dying drive.** A short FLAC session on a USB drive or NAS share, loop-playing in VSC. Pull the cable (or disconnect the share): tracks go silent within a block or two, no core stays at 100 % (Activity Monitor), STOP works, File ▸ Open of another session opens, and Quit quits without a force-quit. Same with a punch take rolling on a FLAC session: STOP finishes, and RECORD is allowed again after it.
+- [ ] 🟨 **Large buffer.** Optional, needs an interface that allows 4096: put a clip copied from late in a take 0.5 s after a marker, PLAY from the marker repeatedly and loop a range starting there: the clip's first syllable is always there.
+- [ ] ⬜ Optional: on a FLAC take over 2 GiB, zoom to sample level at 3 h and compare with a WAV export of the same spot. Copy a clip, paste it halfway into another recorded strip, loop the overlap in VSC: one clip's level, no comb.
+
+### EDIT
+- [ ] 🟨 **Row controls during a take.** During a test take in EDIT, click M and S on a row (the MIXER strip follows), click R (the status line explains), click the meter after a clip (it clears).
+- [ ] 🟨 **Pasted clip after a punch.** Copy a clip from strip 1, paste it on strip 5, punch strip 1 over that region: after STOP strip 5's pasted clip shows the new audio.
+- [ ] ⬜ Desk check: split the kick only, group kick and snare, drag a 2 s kick clip: the snare's long clip stays put and the status line says one grouped strip was skipped. Crossfade a split on one strip only and drag its X: the other strip's clip shows no fade.
+
+### Mixer and cues
+- [ ] 🟥 **Cue during the helper's STOP.** Helper on, with copies so STOP takes a while. Two cues with different arms and inputs. Record song 1, press STOP, and while the status says "Stopping -- the capture daemon is closing its files" press Next (or the cue key): the status line says "(arms and inputs held until the take is saved)". When the save ends the R buttons and input boxes show the new cue's. RECORD again: the new take's files are the cue's armed channels, from the cue's inputs.
+- [ ] 🟧 **Cue from a prep laptop.** On a laptop with a smaller interface, recall a cue with a pair on the show rig's last channels, save, open the session on the show rig: the pair records the cue's channels.
+- [ ] 🟨 **One press, one action.** MIXER: Shift-click three strip backgrounds: all three stay selected. Right-click a strip background: one menu; Escape closes it and nothing is under it. Right-click the empty right part of the setlist bar, choose Delete cue: one cue goes, and no second menu is left on screen.
+- [ ] 🟨 **Link on a recorded strip.** In a session with a take, right-click a recorded strip ▸ Link to next channel: the status line refuses and says why. Add a strip and link it: it works. Link two new strips, record a short take on the pair, then Cmd+Z back past the Link: the pair stays linked and the status line says "1 stereo link kept as recorded". During a take, press R on a MIXER strip: it snaps back and the status line says "Stop recording before changing record arms".
+
+### Console, remotes and surfaces
+- [ ] 🟧 **Mac clock step (X32 / M32).** Link the desk, start a take, set the Mac's clock back one hour in System Settings. Recall two scenes over the next 30 s: both drop a marker. Unplug the desk's network: CONSOLE NOT ANSWERING within about 15 s. Set the clock forward again with the desk plugged in: no false "stopped answering".
+- [ ] 🟧 **Desk names on a small device.** Open a 32-strip session patched 1-32 on the built-in audio (2 inputs) and connect the console link (or Create Session from Console): strip 17 gets desk channel 17's name, strip 2 keeps channel 2's, and no strip gets channel 1's name twice.
+- [ ] 🟧 **A&H scenes over 128.** With a show file of more than 128 scenes, link a dLive / Avantis / SQ and recall scene 129 and scene 5 during a take: markers "Scene 129" and "Scene 5". With Follow on in VSC, recall 129: the playhead goes to that marker.
+- [ ] 🟨 **Mackie surface comes back.** Surface on a USB lead: mute strip 1, name it, set fader 2 to -10 dB; unplug the lead for 5 s and plug it back: lights, names and faders come back. If it stays dark, note it, re-tick the surface in Control Surfaces, and report. On a 5-pin MIDI interface, power-cycle the surface: everything comes back once it has booted (note the model if it stays blank). Start a take: the surface's time display runs and matches the big clock.
+- [ ] 🟨 **OSC port.** Generic OSC on 8000; open the DiGiCo panel, type 9000, Apply; open the Open Sound Control panel: it says 9000, and a tablet set to 9000 (new token) works. A tablet button that sends `/zynforge/record` with the token only is refused, and the status line says to send a value.
+
+### Sessions, pre-flight and exports
+- [ ] 🟧 **Save As question and RECORD.** Session on a read-only card (or a full drive), File ▸ Save As: the decision question opens. Press RECORD on the desk: the question closes, the take rolls, and the status line says Save As was cancelled. Repeat with Cmd+Q: the quit question opens at once.
+- [ ] 🟧 **Markers on a pulled stick.** Open a session on a USB stick, drop markers, pull the stick: a red "Markers not saved" notice appears (for a drop during a take, after STOP at the latest). Plug it back: within about 5 s "Markers saved ... after all" appears and markers.json holds them. Then open a second session on another drive while the first is pulled and drop a marker there: it saves at once.
+- [ ] 🟨 **Pre-flight, drive pulled.** Open a session on an external SSD, pull the SSD, Session ▸ Show pre-flight checklist: the Active session row says folder missing and to reconnect its drive, with no New button. On a first run (`--isolated-settings`), before any session: Disk free shows the drive's free space, not 0.0 GB, and the speed row says why it was not measured.
+- [ ] 🟨 **SMART on the internal disk.** Sessions folder on the internal disk, no session open: wait for the idle SMART read (about 3 s), press RECORD: any SMART line the idle banner showed is still in the take's warnings, and nothing flickers or clears at RECORD.
+- [ ] 🟨 **Zoom presets.** On a US and, if at hand, a UK keyboard: EDIT, zoom somewhere, Option+Shift+1, zoom elsewhere, Option+1 returns to the stored zoom.
+- [ ] 🟨 **16-bit export.** Export a song at 16-bit and null it against a 24-bit export of the same song in a DAW: the difference is low-level white noise around -96 dBFS, with no tonal residue on a fade-out.
+- [ ] 🟨 **QC cancel.** Run QC on a long show on a USB drive: progress counts up on the status line, and File ▸ Cancel post-show QC stops it within a block and writes no report.
+
 ## 2026-12-04 New Session clears the backup drive — not yet performed
 
-On `fcb4129` (development Mac), with disposable folders.
+On `fcb4129` (development Mac), with disposable folders. Since 2026-12-05 only drives picked while a session was open are cleared; drives picked with no session open stay (see the section above).
 
-- [ ] 🟨 **New Session clears it.** Set a backup folder (and a mirror) in BACKUP, then File ▸ New Session: BACKUP reads BACKUP OFF, the dialog shows no backup and no mirror, and the old backup folder still holds every file.
+- [ ] 🟨 **New Session clears drives picked inside the last session.** With a session open, set a backup folder (and a mirror) in BACKUP, then File ▸ New Session: BACKUP reads BACKUP OFF, the dialog shows no backup and no mirror, the status line ends "backup and mirror drives cleared -- pick this show's drives", and the old backup folder still holds every file.
 - [ ] 🟨 **Pre-flight says so.** On that new session, pre-flight shows Backup in red ("not configured"); its Fix button opens Backup & Mirror Drives.
 - [ ] 🟨 **Open keeps it.** Pick a backup, then File ▸ Open an existing session: the backup is still set.
 - [ ] 🟨 **Quit and relaunch.** After a New Session, quit and reopen the app: BACKUP is still OFF (the settings file was cleared, not just the screen).

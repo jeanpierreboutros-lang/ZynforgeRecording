@@ -72,7 +72,7 @@ Two items only — `New` and `Open`. Don't add others: anything else doesn't bel
 |---|---|
 | Initial (first launch) | New sidebar selected, name field empty + focused, default-selected for typing |
 | Name entered | Create button enables |
-| Create clicked | Validates name, then `MainComponent::createSessionFolderStructure` creates a unique folder and all required files, and clears the backup and mirror drives (BACKUP OFF until one is picked); a default template is applied to the new session when configured. The Welcome closes only if that worked; a refusal leaves it open with the reason |
+| Create clicked | Validates name, then `MainComponent::createSessionFolderStructure` creates a unique folder and all required files, and settles the backup and mirror drives (2026-12-05): drives picked with no session open (`copyDrivesOwner` = `next session`) stay and become this session's; drives picked inside an earlier session are cleared (BACKUP OFF until one is picked), and the status line says "backup and mirror drives cleared -- pick this show's drives". A default template is applied to the new session when configured. It waits out a plain save in flight and refuses while a session job (or a save stuck on its drive) runs. The Welcome closes only if that worked; a refusal leaves it open with the reason |
 | Open clicked | File picker opens; on selection, fires `onOpen` and closes if it returned true |
 | Cancel / Esc | Closes without firing either callback |
 

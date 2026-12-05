@@ -38,7 +38,7 @@ Segment count is `round(height / 4)` clamped to 8–20. With labels off and the 
 |---|---|---|
 | Idle | Unlit segments in `meterIdle` | Timer at 8 Hz, most repaints skipped |
 | Signal | Ladder lit to peak; RMS solid, peak at `alpha::scrim` above it | 60 Hz when active/armed/monitored |
-| Clip | 5 px white-hot pip latched at the top of the bar | Cleared on `mouseDown` (click to reset), which also clears the stereo partner and both clip counts. Ignored while disabled (session LOCK) or detached |
+| Clip | 5 px white-hot pip at the top of the bar | The pip is the strip's own clip latch (`TrackState::clipped`, or the stereo partner's), read on every tick, never a latch of this meter's (2026-12-05): every meter of a strip (MIXER, meterbridge, EDIT row) shows the same clip. Cleared on `mouseDown` (click to reset), which clears the strip's latch, the stereo partner's and both clip counts, so the pip goes out in every view on the next tick. Ignored while disabled (session LOCK) or detached |
 
 ## Critical layout rule
 

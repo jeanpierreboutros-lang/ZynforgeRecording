@@ -25,7 +25,7 @@ bool isWaiting (const juce::String& message) const;
 bool showsWholeMessage() const;                       // nothing of the showing message cut off
 ```
 
-`show` appends to the queue (an empty message is ignored). `waitingCount`, `isWaiting` and `showsWholeMessage` are for tests. `showNow` is for a prompt that would be out of date by the time the queue reached it: it replaces what is showing at once and goes ahead of everything waiting (the "Tap STOP again to end the recording" warning uses it). `getCurrentMessage` returns the message most recently taken off the queue; it still holds the last one after the pill hides.
+`show` appends to the queue (an empty message is ignored). `waitingCount`, `isWaiting` and `showsWholeMessage` are for tests. `showNow` is for a prompt that would be out of date by the time the queue reached it: it replaces what is showing at once and goes ahead of everything waiting (the "Tap STOP again to end the recording" warning uses it). A `Warning` or `Error` it covers goes back to the front of the queue, right behind it (2026-12-05), so a one-shot failure is never thrown away; an `Info` or `Success` it covers is dropped. `getCurrentMessage` returns the message most recently taken off the queue; it still holds the last one after the pill hides.
 
 | Param | Type | Notes |
 |---|---|---|
@@ -47,7 +47,7 @@ While a toast is in any non-Idle phase, the timer runs at 60 Hz (kTickMs = 16 ms
 
 ## Queue semantics
 
-Multiple `show()` calls during a single display cycle queue up. The next message appears after the current one's `Out` phase completes. Queue is FIFO, except that `showNow` jumps to the front and cuts the current message short.
+Multiple `show()` calls during a single display cycle queue up. The next message appears after the current one's `Out` phase completes. Queue is FIFO, except that `showNow` jumps to the front and cuts the current message short; a covered `Warning` or `Error` waits right behind it.
 
 Two notices of the same kind are one when they differ only in their numbers (and the plural those bring): "3 strips selected", then "4 strips selected". The newer takes the older's place, whether that one is showing (its hold starts again) or waiting. At most `kMaxWaiting` (3) wait; past that the oldest of the least urgent goes (`Info`/`Success` before `Warning` before `Error`), so neutral news never pushes out an error.
 

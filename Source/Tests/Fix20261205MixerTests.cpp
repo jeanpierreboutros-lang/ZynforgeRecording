@@ -721,7 +721,11 @@ namespace zynforge
             {
                 dismissMenusAndModals();
                 SetlistBar bar;
-                bar.setBounds (100, 100, 1400, 40);
+                // Inside the display, whatever its size: CI's virtual display is
+                // narrower than 1500 px, and a point past its edge is no window's.
+                const auto display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+                const auto area = display != nullptr ? display->userArea : juce::Rectangle<int> (0, 0, 1024, 768);
+                bar.setBounds (area.getX() + 20, area.getY() + 60, juce::jmin (1400, area.getWidth() - 40), 40);
                 SetlistBar::Cue a, b, c;
                 a.name = "Song 1"; b.name = "Song 2"; c.name = "Song 3";
                 bar.setCues ({ a, b, c }, 0);
@@ -733,7 +737,9 @@ namespace zynforge
                 expect (bar.getPeer() != nullptr, "setup: the bar has no window");
                 const auto at = ownArea (bar);
                 expect (at.x >= 0, "setup: no bare area on the bar");
-                expect (bar.contains (at.toFloat()), "setup: the bar's window is not under the point");
+                expect (bar.contains (at.toFloat()), "setup: the bar's window is not under the point "
+                                                     + at.toString() + " (bar " + bar.getScreenBounds().toString()
+                                                     + ", display " + area.toString() + ")");
 
                 const int before = desktopWindows();
                 click (bar, at, rightButton());

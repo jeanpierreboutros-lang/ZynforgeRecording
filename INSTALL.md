@@ -2,7 +2,21 @@
 
 This procedure installs a locally built macOS app; it does not create a notarized public release. Run commands from the repository root. Do not update software, drivers or firmware during a show.
 
-The development Mac now has `fcb4129`, `main` on 2026-12-04: `4e0afa7` (the 20 s copy rings, the fix for the 2026-11-23 drops, and the fixes for all 41 findings of the 2026-11-24 review) plus one change: a new session starts with no backup or mirror drive. The Mac mini still has `281c6c0`; no DMG holds it, and it has not run on real hardware. Since 2026-11-20 the development Mac keeps no older Recording app in Applications (see the cleanup below).
+The development Mac now has `329fa25`, `main` on 2026-12-05: the fixes for all 63 findings of the 2026-12-04 review on top of `fcb4129` (`4e0afa7`: the 20 s copy rings, the fix for the 2026-11-23 drops and the 41 fixes of the 2026-11-24 review; plus a new session's copy drives, reworked on 2026-12-05). The Mac mini still has `281c6c0`; no DMG holds it, and it has not run on real hardware. Since 2026-11-20 the development Mac keeps no older Recording app in Applications (see the cleanup below).
+
+## Development Mac update — 2026-12-05, the 2026-12-04 review fixed (`329fa25`)
+
+`329fa25` = `fcb4129` plus the fixes for all 63 findings of the 2026-12-04 review (*Bug audit, 2026-12-04* in [tasks.md](tasks.md), *Fixed — the 2026-12-04 review* in [CHANGELOG.md](CHANGELOG.md)), two lead fixes found on the merge, SES-02 narrowed so an open right after a save waits it out (`f5d4944`), and Backup & Mirror Drives closing with the main window (`329fa25`, found by ASan). The owner: "Fix all, than commit, push, install, and update all docs". The calls the owner did not answer are the top two ADRs of [decisions.md](decisions.md).
+
+| Executable | SHA-256 |
+| --- | --- |
+| GUI | `b12ce2cfdc912ee18690f641ccfc8c29e1a6fb9c4a747f8f70cbd392f0dbe457` |
+| Capture helper | `b017b08710020d50af2f72935e1572eab49e0ebe2d87f3ba67036647b5d1837c` (changed: it now rides through a device restart, HELP-01) |
+
+- **Built with:** `build-xc`, Xcode 27.2 with `SDK_STAT_CACHE_ENABLE = NO`, Release, universal (x86_64, arm64). Ad-hoc, hardened runtime, audio-input entitlement.
+- **Tests before install:** Release 2334 groups, 0 failures on `329fa25` (Unix Makefiles, arm64). Both gates are clean. ASan/UBSan and TSan results are in testing.md.
+- **Install:** neither the app nor the helper was running. The stage and the installed copy pass deep/strict verification and match (`diff -qr`). Copied with `ditto --norsrc --noextattr --noqtn`. The replaced `fcb4129` went to the owner's Trash as `Zynforge Recording.app.backup-20261205-fcb4129`. `f5d4944` (GUI `fa722c2d…`, same helper) was installed first the same morning and replaced about an hour later, unopened, once ASan found the panel bug; it is in the Trash as `Zynforge Recording.app.backup-20261205-f5d4944`. The `build-xc` output was unregistered from Launch Services: `/Applications` is the only registered Recording app.
+- **After install:** the app was not opened. Its first launch asks for the microphone again (answer Allow). The helper changed, so a helper of the old build still running at launch is replaced, as before. Drives picked with no session open now carry into the next new session; drives picked inside a session are cleared by the next one, and the status line says so.
 
 ## Development Mac update — 2026-12-04, New Session clears the backup drive
 

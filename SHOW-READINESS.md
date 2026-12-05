@@ -1,8 +1,8 @@
 # Show readiness — planned SD5 recording
 
-## Before the next show (as of 2026-11-24)
+## Before the next show (as of 2026-12-05)
 
-The development Mac has `fcb4129` (= `4e0afa7` plus New Session starting with BACKUP OFF: pick this show's backup drive after every New Session). In both real shows the recorder lost nothing once audio reached it. The 2026-11-23 drops came from the app's mid-take SMART poll, which is fixed: the 86-track reproduction logged 0 overloads. A skipped CoreAudio cycle from any cause is now counted, filled and flagged. `4e0afa7` has not recorded a show yet, and has not run on the RME rig since the fix.
+The development Mac has `329fa25` (2026-12-05: `fcb4129` plus the fixes for all 63 findings of the 2026-12-04 review). Pick the backup and mirror drives either before making the show's session (with no session open; they carry into it) or right after it (a new session clears drives picked inside the last one, and the status line says so). In both real shows the recorder lost nothing once audio reached it. The 2026-11-23 drops came from the app's mid-take SMART poll, which is fixed: the 86-track reproduction logged 0 overloads. A skipped CoreAudio cycle from any cause is now counted, filled and flagged. No build since `a3ffc1b` has recorded a show, and none has run on the RME rig since the drops fix.
 
 1. **Rehearsal take on the show rig.** RME HDSPe, every channel armed, backup on, 15-30 minutes. Then `tools/verify_take.sh` must show "no CoreAudio overload", `missedSamples` 0 and `inputCyclesSkipped` 0. Answer Allow to the first launch's microphone question.
 2. **One audio device.** Set the output to the HDSPe too, not the MacBook speakers. Two devices make macOS join two clocks.
