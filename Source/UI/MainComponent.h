@@ -502,6 +502,9 @@ private:
     // A bulk mixer action: take `before`, make the change, then commit it.
     juce::var beginMixerUndo();
     void commitMixerUndo (const juce::String& label, const juce::var& before);
+    // Says on the status line how many stereo links a mixer undo or redo kept,
+    // because those strips have audio recorded in that layout.
+    std::function<void (int)> keptLinksNotice();
     // Clip/playlist undo: capture engine.playlistsToJson() before the edit,
     // pass it here after; records an undoable step only if clips changed.
     void pushClipUndo (const juce::String& label, const juce::var& before);

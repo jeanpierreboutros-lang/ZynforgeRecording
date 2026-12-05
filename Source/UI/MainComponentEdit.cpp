@@ -19,6 +19,7 @@
 #include "TimelineCarry.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <vector>
 #include <set>
@@ -49,8 +50,10 @@ namespace
 {
     struct MixerSnapshotAction final : public juce::UndoableAction
     {
-        MixerSnapshotAction (zynforge::AudioEngine& e, juce::var before)
-            : eng (e), beforeState (std::move (before)) {}
+        // `keptLinks` hears how many stereo links an undo or redo left as they
+        // are (mixersnapshot::restoreLinks), so the refusal is said.
+        MixerSnapshotAction (zynforge::AudioEngine& e, juce::var before, std::function<void (int)> keptLinks)
+            : eng (e), beforeState (std::move (before)), onKeptLinks (std::move (keptLinks)) {}
 
         bool perform() override
         {
@@ -83,14 +86,16 @@ namespace
 
         void applyAll (const juce::var& v) const
         {
-            zynforge::mixersnapshot::restoreLinks (eng, v);
+            const int kept = zynforge::mixersnapshot::restoreLinks (eng, v);
             if (auto* arr = v.getArray())
                 for (int i = 0; i < arr->size(); ++i)
                     restoreStrip (eng, i, (*arr)[i]);
+            if (kept > 0 && onKeptLinks) onKeptLinks (kept);
         }
 
         zynforge::AudioEngine& eng;
         juce::var beforeState;
+        std::function<void (int)> onKeptLinks;
         juce::var afterState;
         bool      afterCaptured { false };
     };
@@ -293,7 +298,7 @@ void MainComponent::flushMixerUndo()
     const bool structural = engine.getRecorder().getNumTracks() != committedMixerCount;
     if (fp == committedMixerFp || structural) return;
     undoManager.beginNewTransaction ("Mixer change");
-    undoManager.perform (new MixerSnapshotAction (engine, committedMixerState));
+    undoManager.perform (new MixerSnapshotAction (engine, committedMixerState, keptLinksNotice()));
     committedMixerState = captureMixerSnapshot();
     committedMixerFp = fp;
     lastSeenMixerFp = fp;
@@ -312,8 +317,18 @@ juce::var MainComponent::beginMixerUndo()
 void MainComponent::commitMixerUndo (const juce::String& label, const juce::var& before)
 {
     undoManager.beginNewTransaction (label);
-    undoManager.perform (new MixerSnapshotAction (engine, before));
+    undoManager.perform (new MixerSnapshotAction (engine, before, keptLinksNotice()));
     rebaselineMixerUndo();
+}
+
+// The undo manager is this window's own, so no action outlives the window.
+std::function<void (int)> MainComponent::keptLinksNotice()
+{
+    return [this] (int kept)
+    {
+        showStatus (zynforge::counted (kept, "stereo link")
+                    + " kept as recorded -- those strips have audio in that layout");
+    };
 }
 
 juce::var MainComponent::captureMixerSnapshot()
@@ -357,7 +372,7 @@ void MainComponent::pollMixerUndo()
     if (++mixerChangeStableTicks < 3) return;   // ~300 ms settle at 10 Hz
 
     undoManager.beginNewTransaction ("Mixer change");
-    undoManager.perform (new MixerSnapshotAction (engine, committedMixerState));
+    undoManager.perform (new MixerSnapshotAction (engine, committedMixerState, keptLinksNotice()));
     committedMixerState = captureMixerSnapshot();
     committedMixerFp    = fp;
     mixerChangeStableTicks = 0;

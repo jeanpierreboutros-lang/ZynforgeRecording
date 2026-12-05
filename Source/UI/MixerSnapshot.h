@@ -101,16 +101,25 @@ namespace zynforge::mixersnapshot
     // A link is layout, not a strip's setting, so restoreStrip leaves it alone
     // and a paste can't link anything. Undo and redo put the layout back first:
     // unlinks before links, or a link could find its neighbour still taken.
-    inline void restoreLinks (AudioEngine& eng, const juce::var& strips)
+    // Returns how many links it left as they are: a strip with audio keeps the
+    // layout the Link button would keep (AudioEngine::stereoLinkRefusal), or an
+    // undo past a take would leave RECORD refusing the next continue with
+    // "different recorded channel layout".
+    inline int restoreLinks (AudioEngine& eng, const juce::var& strips)
     {
         auto* all = strips.getArray();
-        if (all == nullptr) return;
+        if (all == nullptr) return 0;
+        int kept = 0;
         for (const bool linked : { false, true })
             for (int i = 0; i < all->size() && i < eng.getRecorder().getNumTracks(); ++i)
                 if (auto* obj = (*all)[i].getDynamicObject())
                     if ((bool) obj->getProperty ("stereo") == linked
                         && eng.getRecorder().getTrack (i).isStereo.load (std::memory_order_relaxed) != linked)
+                    {
+                        if (eng.stereoLinkRefusal (i, linked).isNotEmpty()) { ++kept; continue; }
                         eng.setTrackStereo (i, linked);
+                    }
+        return kept;
     }
 
     // What Copy Strip Settings carries. A stereo strip is one strip here, so it

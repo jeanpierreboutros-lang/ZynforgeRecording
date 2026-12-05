@@ -568,6 +568,22 @@ namespace zynforge
                 expect (w.main.setStereoLink (2, false), "a pair with no audio could not be unlinked: " + w.status());
                 expect (! w.track (2).isStereo.load());
             }
+
+            beginTest ("Undo never unlinks a pair recorded as stereo, and says it kept the link");
+            {
+                Window w (3, 200, true);   // a stereo take on two unlinked strips
+                w.main.undoManager.clearUndoHistory();
+                const auto before = w.main.beginMixerUndo();
+                expect (w.main.setStereoLink (0, true), "setup: the stereo take's halves could not be linked: " + w.status());
+                w.main.commitMixerUndo ("Link stereo pair", before);
+                w.rebuild();
+                w.main.statusLabel.setText ({}, juce::dontSendNotification);
+
+                expect (w.main.undoManager.undo(), "setup: nothing to undo");
+                expect (w.track (0).isStereo.load(),
+                        "undo unlinked a pair recorded as stereo: RECORD would refuse the next continue");
+                expect (w.status().contains ("kept"), "undo kept the link without saying so: " + w.status());
+            }
         }
 
         static juce::TabbedComponent* tabsOf (juce::Component& root)
