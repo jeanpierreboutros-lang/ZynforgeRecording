@@ -584,6 +584,28 @@ namespace zynforge
                         "undo unlinked a pair recorded as stereo: RECORD would refuse the next continue");
                 expect (w.status().contains ("kept"), "undo kept the link without saying so: " + w.status());
             }
+
+            beginTest ("The MIXER's R pressed during a take says why it did not change, as EDIT's does");
+            {
+                Window w (2);
+                w.arm ({ 0, 1 });
+                expect (w.roll(), "setup: the take did not start");
+                expect (! w.main.strips.empty(), "setup: no MIXER strips");
+                if (! w.main.strips.empty())
+                {
+                    auto& strip = *w.main.strips[0];
+                    w.main.statusLabel.setText ({}, juce::dontSendNotification);
+                    strip.armButton.setToggleState (false, juce::dontSendNotification);   // the press
+                    strip.armButton.onClick();
+                    expect (w.track (0).armed.load(), "an arm changed during the take");
+                    expect (strip.armButton.getToggleState(), "the R did not snap back");
+                    expect (w.status().contains ("Stop recording before changing record arms"),
+                            "the R snapped back without saying why: " + w.status());
+                }
+                w.main.onStopClicked();
+                w.main.onStopClicked();
+                expect (w.stopped());
+            }
         }
 
         static juce::TabbedComponent* tabsOf (juce::Component& root)

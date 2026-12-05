@@ -885,7 +885,14 @@ void MainComponent::rebuildStrips()
                     .store (srcVal, std::memory_order_relaxed);
             }
         };
-        s->canChangeArm = [this] { return ! engine.isRecording(); };
+        // Arms are frozen with the take. The R snaps back, and says why, as
+        // the EDIT row's does.
+        s->canChangeArm = [this]
+        {
+            if (! engine.isRecording()) return true;
+            showStatus ("Stop recording before changing record arms");
+            return false;
+        };
         s->onAfterArmedToggle    = [this, broadcastToggle] (int src) { broadcastToggle (src, &zynforge::TrackState::armed);   };
         s->onAfterMonitorToggle  = [this, broadcastToggle] (int src) { broadcastToggle (src, &zynforge::TrackState::monitor); };
         s->onAfterMuteToggle     = [this, broadcastToggle] (int src) { broadcastToggle (src, &zynforge::TrackState::muted);   };
