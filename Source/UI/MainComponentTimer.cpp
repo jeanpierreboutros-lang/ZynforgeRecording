@@ -216,6 +216,8 @@ void MainComponent::serviceChosenDevice()
 
     const auto state = engine.getDeviceState();
     showDeviceState (state);
+    // An open left the monitor output off for its rate (ENG-01): said once.
+    if (const auto why = engine.takeMonitorOutputNotice(); why.isNotEmpty()) showStatus (why);
 
     const bool transportQuiet = ! engine.isRecording() && ! engine.isCaptureFinalizing() && ! engine.isPlaying()
                              && ! punchSessionActive && ! sessionIoBusy.load()
@@ -227,7 +229,8 @@ void MainComponent::serviceChosenDevice()
     {
         deviceReopenPacing.reset();
         showDeviceState (engine.getDeviceState());
-        showStatus ("Back on " + state.chosenNow);
+        const auto why = engine.takeMonitorOutputNotice();   // the input is back, its output still can't be (ENG-01)
+        showStatus (why.isNotEmpty() ? why : "Back on " + state.chosenNow);
     }
     else
     {

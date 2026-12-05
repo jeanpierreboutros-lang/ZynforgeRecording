@@ -398,6 +398,10 @@ namespace zynforge
                 rateBox  .setEnabled (! rec);
                 bufferBox.setEnabled (! rec);
                 testButton.setEnabled (! rec);
+                // Apply saves what is open as the choice, and under a take that
+                // is the take's device, after a ride-through its input alone
+                // (DLG-03). Cancel and the close box still close the panel.
+                applyButton.setEnabled (! rec);
 
                 auto& dm = engine.getDeviceManager();
                 auto* type = dm.getCurrentDeviceTypeObject();
@@ -629,8 +633,10 @@ namespace zynforge
             }
             void applyAndClose()
             {
+                // Greyed during a take; a press that gets here anyway (Return)
+                // is refused on the status line, and nothing is saved.
+                if (blockedWhileRecording() || ! engine.noteChosenDevice()) return;
                 applied = true;
-                engine.noteChosenDevice();
                 closeWindow();
             }
             void cancelAndClose() { applied = false; closeWindow(); }

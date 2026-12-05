@@ -2447,10 +2447,20 @@ namespace zynforge
                     chosenDevice, listDevices (true), listDevices (false),
                     type->getDeviceNames (true)[type->getDefaultDeviceIndex (true)],
                     type->getDeviceNames (false)[type->getDefaultDeviceIndex (false)]);
+                // Never a pair that would move the interface to another rate
+                // either: an output that can't run at the rate the input runs
+                // at is left off, and the watch puts it back (ENG-01).
+                auto output = open.output;
+                double inputRate = 0.0;
+                if (! outputTakesInputRate (open.input, output, inputRate))
+                {
+                    holdMonitorOutput (output, open.input, inputRate);
+                    output = {};
+                }
                 state = std::make_unique<juce::XmlElement> ("DEVICESETUP");
                 state->setAttribute ("deviceType", type->getTypeName());
                 state->setAttribute ("audioInputDeviceName", open.input);
-                state->setAttribute ("audioOutputDeviceName", open.output);
+                state->setAttribute ("audioOutputDeviceName", output);
                 // The buffer chosen with it, never the rate (see above). One the
                 // device does not offer falls back to its default.
                 if (chosenDevice.bufferSize > 0)
@@ -2519,23 +2529,30 @@ namespace zynforge
                                                                 : juce::String();
     }
 
-    void AudioEngine::noteChosenDevice (bool pickedByHand)
+    bool AudioEngine::noteChosenDevice (bool pickedByHand)
     {
-        noteChosenDevice (pickedByHand, pickedByHand);
+        return noteChosenDevice (pickedByHand, pickedByHand);
     }
 
-    void AudioEngine::noteChosenDevice (bool inputByHand, bool outputByHand)
+    bool AudioEngine::noteChosenDevice (bool inputByHand, bool outputByHand)
     {
-        if (deviceManager.getCurrentAudioDevice() == nullptr) return;   // nothing is open to choose
+        // What is open during a take is the take's: after a ride-through, its
+        // input alone. Nothing is chosen from it (DLG-03).
+        if (isRecording()) return false;
+        if (deviceManager.getCurrentAudioDevice() == nullptr) return true;   // nothing is open to choose
         const auto setup = deviceManager.getAudioDeviceSetup();
-        if (! inputByHand && ! outputByHand && chosenDevice.saved && setup.inputDeviceName != chosenDevice.input) return;
+        if (! inputByHand && ! outputByHand && chosenDevice.saved && setup.inputDeviceName != chosenDevice.input) return true;
 
         // A side nobody touched keeps its choice: what is open there may be the
         // Mac's own device standing in for one that is not up yet (a new
         // monitor output says nothing about the input). Before any choice
         // exists, what is open is all there is.
         const bool takeInput  = inputByHand  || ! chosenDevice.saved || setup.inputDeviceName  == chosenDevice.input;
-        const bool takeOutput = outputByHand || ! chosenDevice.saved || setup.outputDeviceName == chosenDevice.output;
+        // No output open is never a choice of none (no picker offers it): it is
+        // a take's input alone after a ride-through, or an output left off for
+        // its rate (ENG-01). The chosen output stays, for the watch to put back.
+        const bool takeOutput = setup.outputDeviceName.isNotEmpty()
+                             && (outputByHand || ! chosenDevice.saved || setup.outputDeviceName == chosenDevice.output);
 
         const auto uidOf = [] (const juce::String& name, const devicechoice::DeviceList& list)
         {
@@ -2566,11 +2583,13 @@ namespace zynforge
                                             setup.outputDeviceName, chosenDevice.output, chosenDevice.outputUid);
             chosenDevice.output    = setup.outputDeviceName;
             chosenDevice.outputUid = outputUid;
+            monitorOutputDropped.store (false, std::memory_order_relaxed);
+            monitorRateHold = {};
         }
         chosenDevice.saved = true;
-        monitorOutputDropped.store (false, std::memory_order_relaxed);
         updateSettings (appProps.get(), [this] (juce::PropertiesFile& p) { devicechoice::save (p, chosenDevice); });
         deviceAnswers.clear();
+        return true;
     }
 
     devicechoice::DeviceState AudioEngine::getDeviceState()
@@ -2582,8 +2601,17 @@ namespace zynforge
         if (monitorOutputDropped.load (std::memory_order_relaxed) && ! isTakeOnDisk()
             && deviceManager.getCurrentAudioDevice() != nullptr
             && deviceManager.getAudioDeviceSetup().outputDeviceName.isEmpty())
-            state.monitorOutputBack = devicechoice::nameNow (chosenDevice.output, chosenDevice.outputUid,
-                                                             listDevices (false)).isNotEmpty();
+        {
+            const auto output = devicechoice::nameNow (chosenDevice.output, chosenDevice.outputUid, listDevices (false));
+            // An output left off for its rate stays off while the interface
+            // runs at that rate: trying it again would only refuse again. The
+            // rate changed, or the output gone and back, and it is tried again.
+            if (output != monitorRateHold.output) monitorRateHold = {};
+            const bool held = monitorRateHold.output.isNotEmpty()
+                           && std::abs (deviceManager.getCurrentAudioDevice()->getCurrentSampleRate()
+                                        - monitorRateHold.rate) <= 1.0;
+            state.monitorOutputBack = output.isNotEmpty() && ! held;
+        }
         return state;
     }
 
@@ -2628,17 +2656,69 @@ namespace zynforge
             setup.outputDeviceName = output;
             setup.useDefaultOutputChannels = true;
         }
+        // Nor a pair whose output can't run at the rate the interface runs at:
+        // JUCE would move the interface to a rate both have (ENG-01). The
+        // interface opens alone, and the output waits for a rate it has.
+        double inputRate = 0.0;
+        const bool outputFits = outputTakesInputRate (setup.inputDeviceName, setup.outputDeviceName, inputRate);
+        if (! outputFits)
+        {
+            holdMonitorOutput (setup.outputDeviceName, setup.inputDeviceName, inputRate);
+            if (before.inputDeviceName == setup.inputDeviceName && before.outputDeviceName.isEmpty()
+                && deviceManager.getCurrentAudioDevice() != nullptr)
+            {
+                deviceAnswers.clear();
+                return true;   // open on it alone already: nothing to restart
+            }
+            setup.outputDeviceName = {};
+            setup.outputChannels.clear();
+            setup.useDefaultOutputChannels = true;
+        }
         error = deviceManager.setAudioDeviceSetup (setup, true);
         if (error.isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr)
         {
             // The rig is back, so whatever was accepted while it was away is over.
             deviceAnswers.clear();
-            monitorOutputDropped.store (false, std::memory_order_relaxed);
+            if (outputFits) monitorOutputDropped.store (false, std::memory_order_relaxed);
             return true;
         }
         // JUCE has already closed what was open.
         deviceManager.setAudioDeviceSetup (before, false);
         return false;
+    }
+
+    // Message thread. Whether `output` can run at the rate `input` runs at now.
+    // Separate devices run through JUCE's combiner, which offers only the
+    // rates both have: opened with no rate, it keeps the input's only if the
+    // output has it too, and otherwise moves the input (the interface, often
+    // the rig's clock) to one they share. One device on both sides, or one
+    // side alone, moves nothing. `inputRate` is the rate the input runs at.
+    bool AudioEngine::outputTakesInputRate (const juce::String& input, const juce::String& output, double& inputRate)
+    {
+        inputRate = 0.0;
+        if (input.isEmpty() || output.isEmpty() || input == output) return true;
+        auto* type = deviceManager.getCurrentDeviceTypeObject();
+        if (type == nullptr) return true;
+        // Made to be asked, never opened: it reads both devices as they run.
+        const std::unique_ptr<juce::AudioIODevice> pair (type->createDevice (output, input));
+        if (pair == nullptr) return true;   // the open fails by itself, and moves nothing
+        inputRate = pair->getCurrentSampleRate();
+        return inputRate <= 0.0 || pair->getAvailableSampleRates().contains (inputRate);
+    }
+
+    // Message thread. The open goes ahead on the input alone: the output
+    // counts as dropped, so the watch puts it back once the rates match, and
+    // the status line says why (MainComponent::serviceChosenDevice).
+    void AudioEngine::holdMonitorOutput (const juce::String& output, const juce::String& input, double rate)
+    {
+        monitorOutputDropped.store (true, std::memory_order_relaxed);
+        monitorRateHold = { output, rate };
+        const double kHz = rate / 1000.0;
+        const auto at = juce::String (kHz, std::abs (kHz - std::round (kHz)) < 0.001 ? 0 : 1) + " kHz";
+        monitorOutputNotice = "No monitor output: " + output + " can't run at " + at + ", the rate " + input
+                            + " runs at, and opening the two together would re-clock " + input + ". " + input
+                            + " is open alone; " + output + " comes back once the rates match, or pick another"
+                            + " output in DEVICE";
     }
 
     AudioEngine::~AudioEngine()
@@ -3309,7 +3389,7 @@ namespace zynforge
     namespace
     {
         // How far a gap may run: past the grace period a take is not held open.
-        constexpr double kMaxGapSeconds = AudioEngine::kRideThroughGraceMs / 1000.0 + 10.0;
+        constexpr double kMaxGapSeconds = ridethrough::kMaxGapSeconds;
         // Between attempts to open a take's input again.
         constexpr juce::uint32 kRideThroughRetryMs = 500;
     }
@@ -3372,9 +3452,9 @@ namespace zynforge
         const auto& take = takeDevice.setup;
         return setup.inputDeviceName == take.inputDeviceName
             && (setup.outputDeviceName == take.outputDeviceName || setup.outputDeviceName.isEmpty())
-            && std::abs (device.getCurrentSampleRate() - takeDevice.rate) <= 1.0
-            && device.getCurrentBufferSizeSamples() <= deviceBlockSize.load (std::memory_order_relaxed)
-            && device.getActiveInputChannels().countNumberOfSetBits() == takeDevice.inputs;
+            && ridethrough::takesBack (takeDevice.rate, takeDevice.inputs, deviceBlockSize.load (std::memory_order_relaxed),
+                                       device.getCurrentSampleRate(), device.getCurrentBufferSizeSamples(),
+                                       device.getActiveInputChannels().countNumberOfSetBits());
     }
 
     // deviceLifecycleLock held. The next block puts the stretch it missed in
@@ -3406,6 +3486,11 @@ namespace zynforge
         // the device does next waits for it like any other STOP.
         if (! recorder.beginFinalization()) return false;
         const bool riding = ride.active;
+        // A take that had a monitor output and ends while held open hands
+        // over what the watch opened, its input alone: the watch puts the
+        // output back after, as for a take that came back without it (ENG-02).
+        if (riding && takeDevice.setup.outputDeviceName.isNotEmpty())
+            monitorOutputDropped.store (true, std::memory_order_relaxed);
         launchCaptureStopJob ([this] (bool ok) { if (onTakeInterrupted) onTakeInterrupted (ok); });   // hands over a stand-in
         deferredDeviceAudio.store (true, std::memory_order_release);
         deferredDeviceRelease = true;
@@ -3429,21 +3514,10 @@ namespace zynforge
 
     juce::String AudioEngine::deviceNotice() const
     {
-        const auto input = takeDevice.setup.inputDeviceName;
         const double rate = deviceSampleRate.load (std::memory_order_relaxed);
-        const auto silence = juce::String (rate > 0.0 ? (double) rideGapFrames.load (std::memory_order_relaxed) / rate : 0.0, 1);
-        switch ((RideOutcome) rideOutcome.load (std::memory_order_relaxed))
-        {
-            case RideOutcome::waiting:
-                return "!! AUDIO DEVICE STOPPED -- the take is held open while " + input + " comes back  ";
-            case RideOutcome::resumed:
-                return "! AUDIO DEVICE RESTARTED -- the take continues; " + silence + " s of silence in it  ";
-            case RideOutcome::resumedWithoutOutput:
-                return "! MONITOR OUTPUT LOST -- the take continues on " + input + " with " + silence
-                     + " s of silence in it; no monitor output until STOP  ";
-            case RideOutcome::none: break;
-        }
-        return {};
+        return ridethrough::notice ((RideOutcome) rideOutcome.load (std::memory_order_relaxed),
+                                    takeDevice.setup.inputDeviceName,
+                                    rate > 0.0 ? (double) rideGapFrames.load (std::memory_order_relaxed) / rate : 0.0);
     }
 
     // Message thread, 10 Hz while a take rolls.
@@ -3685,14 +3759,11 @@ namespace zynforge
         juce::int64 gapFrames = 0;
         if (resumeGapPending.exchange (false, std::memory_order_acq_rel))
         {
-            const auto last = lastCaptureTicks.load (std::memory_order_relaxed);
-            const double rate = deviceSampleRate.load (std::memory_order_relaxed);
-            if (last > 0 && rate > 0.0 && recorder.isRecording())
+            if (recorder.isRecording())
             {
-                const double away = juce::Time::highResolutionTicksToSeconds (cbStart - last);
-                gapFrames = juce::jlimit ((juce::int64) 0, (juce::int64) (rate * kMaxGapSeconds),
-                                          (juce::int64) std::llround (away * rate)
-                                              - lastCaptureBlock.load (std::memory_order_relaxed));
+                gapFrames = ridethrough::gapFrames (lastCaptureTicks.load (std::memory_order_relaxed),
+                                                    lastCaptureBlock.load (std::memory_order_relaxed), cbStart,
+                                                    deviceSampleRate.load (std::memory_order_relaxed));
                 if (gapFrames > 0)
                 {
                     recorder.addCaptureGap (gapFrames);

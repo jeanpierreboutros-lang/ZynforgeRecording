@@ -15,6 +15,7 @@
 #include "DisplayText.h"
 #include "EngineStatus.h"
 #include "MultitrackRecorder.h"
+#include "RideThrough.h"
 #include "SessionPlayer.h"
 #include "LoudnessMeter.h"
 #include "CycleGapDetector.h"
@@ -112,10 +113,18 @@ namespace zynforge
         // On every explicit choice. `pickedByHand` is false for a picker that
         // was only accepted as it stood: that keeps a choice that is merely
         // away, or the stand-in would replace the interface for good.
-        void noteChosenDevice (bool pickedByHand = true);
+        // Refused (false) while a take rolls: what is open then is the take's,
+        // and may be its input alone after a ride-through (DLG-03). An open
+        // with no output never replaces the chosen monitor output: no picker
+        // offers "none", so it is a stand-in, and the watch puts that output
+        // back.
+        bool noteChosenDevice (bool pickedByHand = true);
         // The same, side by side: only a side picked by hand (or open on its
         // own chosen device) is saved; the other keeps its choice.
-        void noteChosenDevice (bool inputByHand, bool outputByHand);
+        bool noteChosenDevice (bool inputByHand, bool outputByHand);
+        // Why the last open left the monitor output off (ENG-01), once: the
+        // 1 Hz watch puts it on the status line. Message thread.
+        juce::String takeMonitorOutputNotice() { return std::exchange (monitorOutputNotice, {}); }
         const devicechoice::Chosen& getChosenDevice() const noexcept { return chosenDevice; }
         devicechoice::DeviceState getDeviceState();
         // What RECORD has to ask before this press rolls, for this session.
@@ -1041,7 +1050,7 @@ namespace zynforge
         // clock. Not back within kRideThroughGraceMs, or the input itself gone,
         // and the take ends exactly as a device loss always has. A punch never
         // rides through: its timeline is the player's.
-        static constexpr juce::uint32 kRideThroughGraceMs = 5000;
+        static constexpr juce::uint32 kRideThroughGraceMs = ridethrough::kGraceMs;
         // A failed HAL call on a device pair stops both halves and says
         // nothing: JUCE's combiner reports only an error, and the device
         // manager passes no error on. A device that says it is not playing,
@@ -1136,7 +1145,7 @@ namespace zynforge
             std::optional<DeferredDeviceConfiguration> standIn;
         };
         RideThrough ride;
-        enum class RideOutcome : int { none = 0, waiting, resumed, resumedWithoutOutput };
+        using RideOutcome = ridethrough::Outcome;
         std::atomic<bool>        deviceRideThrough { false };      // the callback holds capture, outputs silent
         std::atomic<bool>        resumeGapPending { false };       // the next block adds the stretch first
         std::atomic<bool>        watchdogExcusePending { false };  // a ride-through's wait is not a stall
@@ -1149,9 +1158,22 @@ namespace zynforge
         CycleGapDetector         cycleGaps;
         std::atomic<bool>        cycleGapsStale { true };
         std::atomic<int>         rideOutcome { 0 };
-        // A ride-through came back without the monitor output: once the take
-        // is over and the chosen output is listed, the device watch reopens it.
+        // A ride-through came back without the monitor output, a take that
+        // had one ended on its input alone (ENG-02), or an open left it off
+        // for its rate (ENG-01): once the take is over and the chosen output
+        // is listed, the device watch reopens it.
         std::atomic<bool>        monitorOutputDropped { false };
+        // ENG-01. A separate output that can't run at the rate its input runs
+        // at: JUCE's combiner would move the input (the interface, the rig's
+        // clock) to a rate both have. Such an open leaves the output off and
+        // holds it off while the input runs at that rate (`monitorRateHold`),
+        // so the watch tries again only when the rate or the output changes.
+        // Message thread.
+        struct MonitorRateHold { juce::String output; double rate { 0.0 }; };
+        MonitorRateHold          monitorRateHold;
+        juce::String             monitorOutputNotice;
+        bool outputTakesInputRate (const juce::String& input, const juce::String& output, double& inputRate);
+        void holdMonitorOutput (const juce::String& output, const juce::String& input, double rate);
         struct DeviceWatch final : public juce::Timer
         {
             explicit DeviceWatch (AudioEngine& e) : engine (e) {}
