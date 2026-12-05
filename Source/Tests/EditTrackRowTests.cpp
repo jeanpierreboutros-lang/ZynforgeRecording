@@ -572,7 +572,12 @@ namespace zynforge
                 pumpUntil ([] { return false; }, 250);   // ~6 page-timer ticks
                 bool clicks = true, childClicks = true;
                 if (list != nullptr) list->getInterceptsMouseClicks (clicks, childClicks);
-                expect (! clicks && ! childClicks, "the page timer unlocked rows the host had locked");
+                // The rows are still asked (2026-12-05): each passes its lane
+                // through and keeps only its strip controls live.
+                expect (! clicks, "the page timer unlocked rows the host had locked");
+                for (auto* row : rowsOf (page))
+                    expect (! row->hitTest (row->getHeaderWidth() + 40, row->getHeight() / 2),
+                            "the page timer unlocked a lane the host had locked");
                 page.setReadOnlyWhileRecording (false);
                 if (list != nullptr) list->getInterceptsMouseClicks (clicks, childClicks);
                 expect (clicks && childClicks, "the host's unlock must take effect");

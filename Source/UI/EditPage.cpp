@@ -1836,8 +1836,10 @@ namespace zynforge
         // Passing mouse events through the rows keeps the viewport's pan and
         // scroll gestures available. The ruler's marker/range edits stay inert.
         // No component is disabled, so waveform paint and zoom chrome retain
-        // their normal appearance and hit targets.
-        if (list != nullptr) list->setInterceptsMouseClicks (! readOnly, ! readOnly);
+        // their normal appearance and hit targets. The rows still get asked:
+        // each passes its lanes through and keeps the strip controls the MIXER
+        // keeps live during a take (TrackRow::hitTest).
+        if (list != nullptr) list->setInterceptsMouseClicks (! readOnly, true);
         if (ruler != nullptr) ruler->setInterceptsMouseClicks (! readOnly, ! readOnly);
     }
 

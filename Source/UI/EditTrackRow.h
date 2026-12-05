@@ -20,6 +20,7 @@
 #include "../Theme/DialogChrome.h"
 #include "LedMeter.h"
 #include "LeftClickOnly.h"
+#include "PatchPage.h"
 #include "StripColourPicker.h"
 #include "RenameLabel.h"
 
@@ -287,6 +288,14 @@ namespace zynforge
             // same button does on the MIXER strip.
             armButton .onClick = [this]
             {
+                // Arms are frozen with the take; these buttons stay live during
+                // it (hitTest), so say why this one did not change.
+                if (engine.isRecording())
+                {
+                    armButton.setToggleState (engine.getRecorder().getTrack (index).armed.load(), juce::dontSendNotification);
+                    sayStatus ("Stop recording before changing record arms");
+                    return;
+                }
                 for (int t : editGroupPeers())
                     engine.setTrackArmed (t, armButton.getToggleState());
                 armButton.setToggleState (engine.getRecorder().getTrack (index).armed.load(), juce::dontSendNotification);
@@ -334,9 +343,23 @@ namespace zynforge
                 const int id = combo.getSelectedId();
                 engine.setStripLinkedRouting (index, stereo, (id <= 1) ? -1 : id - 2, numChannels);
             };
-            inputCombo.onChange  = [this, patchFrom] { patchFrom (inputCombo, engine.getCurrentDeviceInputCount()); };
-            outputCombo.onChange = [this, patchFrom]
+            // The engine refuses a patch change while a take records or saves:
+            // say so in the MIXER's words, and show the patch again.
+            const auto patchLocked = [this]
             {
+                if (! engine.isRecording() && ! engine.isCaptureFinalizing()) return false;
+                sayStatus (PatchPage::lockedForTake());
+                refreshRoutingSelection();
+                return true;
+            };
+            inputCombo.onChange  = [this, patchFrom, patchLocked]
+            {
+                if (patchLocked()) return;
+                patchFrom (inputCombo, engine.getCurrentDeviceInputCount());
+            };
+            outputCombo.onChange = [this, patchFrom, patchLocked]
+            {
+                if (patchLocked()) return;
                 if (outputCombo.getSelectedId() <= 1) engine.sendStripToMaster (index, stereo);
                 else                                  patchFrom (outputCombo, engine.getCurrentDeviceOutputCount());
             };
@@ -2125,6 +2148,26 @@ namespace zynforge
             // Shared notional span, matching EditTimeRuler + the edit-cursor
             // click.
             return notionalEmptyLaneSamples (sr);
+        }
+
+        // While the timeline is locked (a take, its finalization, a metadata
+        // save) the row takes no clicks of its own: its lane and header
+        // gestures edit, and they pass through to the viewport, so scrolling
+        // still works. The strip controls the MIXER keeps live during a take
+        // stay live here too: R (which says why it can't change), I, M, S, the
+        // routing boxes (which say the patch is locked) and the meter's clip
+        // clear. Making the whole row list click-through turned them into
+        // silent dead buttons.
+        bool hitTest (int x, int y) override
+        {
+            if (auto* page = findParentComponentOfClass<EditPage>(); page != nullptr && page->isTimelineReadOnly())
+            {
+                for (auto* control : std::initializer_list<juce::Component*> { &armButton, &monButton, &muteButton,
+                                                                                &soloButton, &inputCombo, &outputCombo, &meter })
+                    if (control->isVisible() && control->getBounds().contains (x, y)) return true;
+                return false;
+            }
+            return juce::Component::hitTest (x, y);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
