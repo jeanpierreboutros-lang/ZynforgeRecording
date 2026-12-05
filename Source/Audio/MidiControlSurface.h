@@ -39,11 +39,18 @@ namespace zynforge
         void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
         void timerCallback() override;   // push fader / name / LED state to the surface
         void send (const juce::MidiMessage&);
+        // Everything goes out again on the next tick, every fader as let go:
+        // the surface has started up again and shows its power-on state.
+        void refreshAll() noexcept;
+        // Seconds the time display shows: the take clock during a take.
+        double timeDisplaySeconds();
 
         AudioEngine& engine;
         std::unique_ptr<juce::MidiInput>  input;
         std::unique_ptr<juce::MidiOutput> output;
         std::function<void (const juce::MidiMessage&)> sendHookForTests;
+        // A replugged USB surface changes the MIDI device list. Message thread.
+        juce::MidiDeviceListConnection deviceListWatch;
 
         static constexpr int kStrips = 8;
         std::atomic<int>  bankOffset   { 0 };       // first engine channel on fader 0

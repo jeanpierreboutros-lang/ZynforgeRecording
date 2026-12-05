@@ -30,19 +30,39 @@ namespace zynforge
         // The surface may still show an earlier run, so everything goes out,
         // the LEDs that are off and the names that are empty included.
         forceRefresh.store (true, std::memory_order_relaxed);
+        // A surface unplugged and plugged back in came back blank, its faders
+        // where it left them, so the first touch jumped the mix (audit
+        // 2026-12-04 NET-06). Any change to the MIDI devices sends it all again.
+        deviceListWatch = juce::MidiDeviceListConnection::make ([this] { refreshAll(); });
         startTimerHz (15);
         return input != nullptr;   // a surface with only output still echoes, but input is the point
     }
 
     void MidiControlSurface::stop()
     {
+        deviceListWatch.reset();
         stopTimer();
         if (input  != nullptr) { input->stop(); input.reset(); }
         output.reset();
     }
 
+    void MidiControlSurface::refreshAll() noexcept
+    {
+        for (auto& touched : faderTouched)   touched.store (false, std::memory_order_relaxed);
+        for (auto& released : faderReleased) released.store (true, std::memory_order_relaxed);
+        forceRefresh.store (true, std::memory_order_relaxed);
+    }
+
     void MidiControlSurface::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
     {
+        // A surface power-cycled behind a MIDI interface changes no device; it
+        // says it has started up (NET-06). A hand on a fader then is gone too.
+        if (m.isSysEx())
+        {
+            if (mcu::surfaceStartedUp (m.getSysExData(), m.getSysExDataSize())) refreshAll();
+            return;
+        }
+
         // A hand on a fader changes nothing in the session, so it counts under
         // LOCK too: the echo must never fight the hand.
         if (m.isNoteOnOrOff())
@@ -187,9 +207,18 @@ namespace zynforge
                 return;
             case mcu::Action::Arm:
                 // Engine setter: mirrors a stereo pair (this used to leave one
-                // leg in the opposite state) and holds the structure lock.
+                // leg in the opposite state) and holds the structure lock. It
+                // refuses during a take, which the press used to do in silence
+                // (audit 2026-12-04 NET-05).
                 onMessageThread ([engineHandle, ch]
-                { if (auto* eng = engineHandle->load (std::memory_order_acquire); eng != nullptr && ! eng->areControlsLocked()) eng->toggleTrackArmed (ch); });
+                {
+                    auto* eng = engineHandle->load (std::memory_order_acquire);
+                    if (eng == nullptr || eng->areControlsLocked()) return;
+                    if (eng->isRecording())
+                        eng->getRemotes().showHostStatus ("Surface ARM refused -- a take is rolling; arm changes wait for STOP");
+                    else
+                        eng->toggleTrackArmed (ch);
+                });
                 return;
             case mcu::Action::Play:
             case mcu::Action::Stop:
@@ -240,6 +269,29 @@ namespace zynforge
     {
         if (sendHookForTests != nullptr) sendHookForTests (message);
         else if (output != nullptr)      output->sendMessageNow (message);
+    }
+
+    // The take clock during a take, as the window's take clock reads it: the
+    // player stands still through a plain take, and the display froze at the
+    // parked playhead while the Mac's clock ran (audit 2026-12-04 NET-07). A
+    // punch rolls the player, whose position is the take's place then.
+    double MidiControlSurface::timeDisplaySeconds()
+    {
+        auto& player = engine.getPlayer();
+        if (engine.isRecording() && ! player.isPlaying())
+        {
+            // The take's own rate: in this process, the helper's, else the device's.
+            double rate = engine.getTakeSampleRate();
+            if (rate <= 0.0)
+                if (const auto status = engine.captureStatus(); status.source == "daemon")
+                    rate = status.sampleRate;
+            if (rate <= 0.0)
+                if (auto* device = engine.getDeviceManager().getCurrentAudioDevice())
+                    rate = device->getCurrentSampleRate();
+            if (rate <= 0.0) rate = player.getSampleRate();
+            return (double) engine.getRecordTimelineSamples() / juce::jmax (1.0, rate);
+        }
+        return (double) player.getPositionSamples() / juce::jmax (1.0, player.getSampleRate());
     }
 
     void MidiControlSurface::timerCallback()
@@ -319,11 +371,9 @@ namespace zynforge
             && (masterReleased || std::abs (masterDb - lastMasterDb) > 0.05f))
         { send (mcu::masterFader (masterDb)); lastMasterDb = masterDb; }
 
-        // Time display: transport position as HH:MM:SS:FF (30 fps). Only the
-        // 8 changed digits are resent (timeString gives a stable 8-char key).
-        auto& player = engine.getPlayer();
-        const double posSeconds = (double) player.getPositionSamples()
-                                  / juce::jmax (1.0, player.getSampleRate());
+        // Time display: HH:MM:SS:FF (30 fps). Only the 8 changed digits are
+        // resent (timeString gives a stable 8-char key).
+        const double posSeconds = timeDisplaySeconds();
         const auto tc = mcu::timeString (posSeconds, 30);
         if (tc != lastTimecode)
         {
