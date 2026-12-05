@@ -2058,12 +2058,34 @@ void MainComponent::offerContinueFromDisk (const juce::String& action, const juc
     aw->addButton ("Continue", 1, juce::KeyPress (juce::KeyPress::returnKey));
     aw->addButton ("Cancel",   0, juce::KeyPress (juce::KeyPress::escapeKey));
     zynforge::closesForTake (aw);   // closed by a take = Cancel, which releases the job
+    // It holds the session reservation for as long as it is up, so a take could
+    // never start behind it to close it. A RECORD or a Quit answers it Cancel
+    // first (dropContinuePrompt), and nobody waits on it (SES-05).
+    continuePrompt = aw;
+    continuePromptCancel = std::move (cancel);
+    continuePromptAction = action;
+    juce::Component::SafePointer<MainComponent> self (this);
     aw->enterModalState (true, juce::ModalCallbackFunction::create (
-        [aw, proceed = std::move (proceed), cancel = std::move (cancel)] (int result)
+        [aw, self, proceed = std::move (proceed)] (int result)
         {
             std::unique_ptr<juce::AlertWindow> dispose (aw);
+            if (self == nullptr) return;
+            auto cancel = std::exchange (self->continuePromptCancel, nullptr);
+            if (! cancel) return;   // already answered Cancel, for a RECORD or a Quit
             if (result == 1) proceed(); else cancel();
         }), false);
+}
+
+// Answers an open Save As / Move / Handoff question Cancel, which releases the
+// session reservation it holds, and closes it. True when one was open.
+bool MainComponent::dropContinuePrompt (const juce::String& why)
+{
+    auto cancel = std::exchange (continuePromptCancel, nullptr);
+    if (! cancel) return false;
+    if (auto* prompt = continuePrompt.getComponent()) prompt->exitModalState (0);
+    cancel();
+    showStatus (continuePromptAction + " cancelled -- " + why);
+    return true;
 }
 
 // The rate the session's audio is actually AT -- what the export dialog should

@@ -70,6 +70,10 @@ void MainComponent::updateMixerPlaceholder()
 
 void MainComponent::onRecordClicked()
 {
+    // A Save As, Move or Handoff question holds the session reservation for as
+    // long as it is up. A take does not wait on it: it is answered Cancel, as
+    // when a take starts behind it (SES-05).
+    if (! engine.isRecording()) dropContinuePrompt ("a RECORD came in while it waited for an answer");
     const auto blocked = [this]
     {
         return captureMetadataPending || engine.isCaptureFinalizing()
@@ -1739,7 +1743,10 @@ void MainComponent::confirmAndQuit()
     // would wait for every file on this thread, with the take's own save lost.
     if (engine.isCaptureFinalizing())
     { showStatus ("The take is still closing its files -- quit again when it has finished"); return; }
-    if (sessionIoBusy.load())
+    // A Save As / Move / Handoff question waiting for an answer is answered
+    // Cancel, and the Quit goes on (SES-05). A running job is asked to stop.
+    if (sessionIoBusy.load() && (! dropContinuePrompt ("Quit was chosen while it waited for an answer")
+                                 || sessionIoBusy.load()))
     {
         sessionJobs.cancel();
         showStatus ("Cancelling session file operation -- quit again when it finishes");
