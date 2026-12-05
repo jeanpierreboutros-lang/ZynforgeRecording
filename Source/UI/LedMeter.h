@@ -6,6 +6,8 @@
 
 namespace zynforge
 {
+    class Fix20261205MixerTests;
+
     // Vertical LED-segment meter, peak + RMS, with brand styling.
     class LedMeter final : public juce::Component,
                            public juce::SettableTooltipClient,
@@ -48,6 +50,7 @@ namespace zynforge
         void detach() noexcept { detached = true; stopTimer(); }
 
     private:
+        friend class zynforge::Fix20261205MixerTests;
         void timerCallback() override;
         void paintBar (juce::Graphics& g, juce::Rectangle<float> r,
                        float displayPeak, float displayRms) const;

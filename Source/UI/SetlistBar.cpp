@@ -83,8 +83,12 @@ namespace zynforge
 
         // Listen for mouse events bubbling up from every child so a
         // right-click anywhere on the bar -- combo, arrow, button --
-        // opens the same context menu.
-        addMouseListener (this, true);
+        // opens the same context menu. On the children, never on the bar
+        // itself: JUCE hands a component's own listeners every event it has
+        // just had, so a right-click on the bar's empty area opened two
+        // menus, and a second pick deleted or moved a second cue.
+        for (auto* child : getChildren())
+            child->addMouseListener (this, true);
     }
 
     void SetlistBar::mouseDown (const juce::MouseEvent& e)

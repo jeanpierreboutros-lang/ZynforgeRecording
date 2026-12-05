@@ -44,6 +44,7 @@
 namespace zynforge { struct PreflightRow; class ChannelStrip; class CaptureDaemonLinkTests; class MainTransportRegressionTests; class PunchSessionGuardTests; class OctoberRegressionTests; class ReviewPersistenceRepairTests; class ReviewUiFormatRepairTests; class ConsoleVscTests; class NetworkStateTests; class TwinLinkHostTests; class SongExportTests; class SessionInterchangeTests; class MainWindowGuardTests; class MainWindowFixTests; class EditIntegrityTests; class PunchRuleTests; class EditDetailTests; class EditRowFixTests; class SessionSafetyTests; class SessionFixTests; struct ConcurrencyAuditAccess; class EngineFixTests; class CapturePathTests; }
 namespace zynforge { class MixerFixTests; class UiFixTests; class NetFix20261116Tests; }
 namespace zynforge { class Fix20261124MixerTests; }
+namespace zynforge { class Fix20261205MixerTests; }
 namespace zynforge { class SessionFix20261116Tests; class MainWindowFix20261116Tests; class MixerFix20261116Tests; }
 namespace zynforge { class EngineFix20261116Tests; class PlayFix20261116Tests; class DesignRenderHarness; }
 namespace zynforge { class Design20261117AlarmsTests; }
@@ -740,6 +741,7 @@ private:
 
     friend class zynforge::MixerFixTests;
     friend class zynforge::Fix20261124MixerTests;
+    friend class zynforge::Fix20261205MixerTests;
     friend class zynforge::UiFixTests;
     friend class zynforge::CaptureDaemonLinkTests;
     friend class zynforge::CapturePathTests;
