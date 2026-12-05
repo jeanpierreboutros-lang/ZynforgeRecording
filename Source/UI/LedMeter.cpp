@@ -68,8 +68,12 @@ namespace zynforge
         // smooth display values
         displayPeak = juce::jmax (peak, displayPeak * 0.80f);   // faster fall (field report)
         displayRms  = juce::jmax (rms,  displayRms  * 0.62f);
+        // The pip shows the strip's clip latch itself, so every meter of the
+        // strip agrees: a clear on the MIXER, the meterbridge or an EDIT row
+        // goes out in all of them. A per-meter latch kept a cleared clip lit
+        // in the views not clicked, where a new one could not be told from it.
         const bool prevClip = showClip;
-        if (clip) showClip = true;
+        showClip = clip;
 
         float prevPR = displayPeakR, prevRR = displayRmsR;
         if (stereoR != nullptr)
@@ -79,7 +83,7 @@ namespace zynforge
             const bool  cR = stereoR->clipped.load (std::memory_order_relaxed);
             displayPeakR = juce::jmax (pR, displayPeakR * 0.80f);
             displayRmsR  = juce::jmax (rR, displayRmsR  * 0.62f);
-            if (cR) showClip = true;
+            showClip = showClip || cR;
         }
 
         // Skip the repaint when nothing visibly changed. The decay
