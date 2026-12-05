@@ -70,6 +70,12 @@ namespace zynforge
             bool padded { false }, healthy { true };
         };
 
+        // StereoMix.wav's queue rides out a session drive that pauses as long
+        // as a copy's ring does (kCopyStallSeconds): about 7.7 MB at 48 kHz,
+        // touched only as audio reaches it. A longer pause is a counted hole
+        // of silence in the mix, never a shift (CAP-01, 2026-12-05).
+        constexpr double kStereoMixQueueSeconds = 20.0;
+
         juce::String rateText (double rate)
         {
             const double k = rate / 1000.0;
@@ -368,6 +374,7 @@ namespace zynforge
         markers.setContext (sessionDir, sr);
         auto mix = openStereoMix (sessionDir, sr);
         const bool mixWanted = recordStereoMixFlag.load (std::memory_order_acquire);
+        stereoMixHoleSamples.store (0, std::memory_order_relaxed);
         const bool mixOpened = mix.writer != nullptr;
         // In place before the take goes live, so the mix's first block is the
         // take's first live block (the callback writes only blocks the
@@ -490,8 +497,9 @@ namespace zynforge
                 // JUCE writes the header at open and close unless told, and a
                 // crash would leave all this audio behind a length of zero.
                 mix.writer = std::make_unique<StereoMixWriter> (
-                    std::make_unique<LeadPadWriter> (inner, mix.leadPad), mixWriterThread, 32768,
-                    stereoMixWriteFailed, fileFailed, (int) (sr * 5.0));
+                    std::make_unique<LeadPadWriter> (inner, mix.leadPad), mixWriterThread,
+                    juce::jmax (32768, (int) (sr * kStereoMixQueueSeconds)),
+                    stereoMixWriteFailed, fileFailed, (int) (sr * 5.0), &stereoMixHoleSamples);
             }
             else
             {

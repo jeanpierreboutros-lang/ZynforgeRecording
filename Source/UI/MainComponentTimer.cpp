@@ -705,7 +705,15 @@ void MainComponent::updateCaptureWarnings (const zynforge::EngineStatus& status)
             if (backupFail)  warn << "! BACKUP WRITE FAILED -- primary recording continues  ";
             if (mirrorFail)  warn << "! MIRROR WRITE FAILED -- check mirror drive  ";
             if (recoveryFail) warn << "! CRASH-RECOVERY MARKER NOT WRITING -- protect power  ";
-            if (mixFail)      warn << "! STEREO MIX NOT WRITING -- multitracks continue  ";
+            if (mixFail)
+            {
+                // A drive that paused past the mix's queue: silence in the mix, still in time (CAP-01).
+                const auto hole = engine.getStereoMixHoleSamples();
+                const auto rate = engine.getSessionAudioRate() > 0.0 ? engine.getSessionAudioRate() : 48000.0;
+                if (hole > 0) warn << "! STEREO MIX HOLE " << juce::String (juce::jmax (0.1, (double) hole / rate), 1)
+                                   << " s -- its drive paused; multitracks continue  ";
+                else          warn << "! STEREO MIX NOT WRITING -- multitracks continue  ";
+            }
             if (mirrorsSkipped > 0)
                 warn << "! " << mirrorsSkipped << " MIRROR"
                      << (mirrorsSkipped == 1 ? "" : "S") << " NOT WRITING -- drive missing "
