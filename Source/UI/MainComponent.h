@@ -884,9 +884,20 @@ private:
     // here and land the moment it does (saveFinalizedCaptureMetadata), before
     // RECORD can start again. By the strip the cue resolved; the output goes
     // again with it, because on the soundcheck patch it follows the input.
-    struct HeldCueInput { juce::String stripId; int track { -1 }; int input { -1 }; int output { -1 }; };
+    // [helper] While the helper closes a STOPped take the engine still counts
+    // it as rolling and refuses arms too, so the cue's arms wait here as well.
+    // A cue stored meanwhile (+ Cue, Update) takes these, not TrackState's.
+    struct HeldCueInput
+    {
+        juce::String stripId;
+        int track { -1 };
+        std::optional<int> input;
+        int output { -1 };
+        std::optional<bool> armed;
+    };
     std::vector<HeldCueInput> heldCueInputs;
     void applyHeldCueInputs();
+    zynforge::SetlistBar::StripSnapshot snapshotForCue (int track);
 
     void loadSetlistFromActiveSession();
     bool saveSetlistToActiveSession (bool writeBackup = true) const;

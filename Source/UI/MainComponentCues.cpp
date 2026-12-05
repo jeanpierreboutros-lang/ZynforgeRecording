@@ -252,18 +252,37 @@ void MainComponent::jumpToCue (int index)
     // before RECORD can start again. Dropped without a word, the next take
     // recorded the previous cue's inputs.
     const bool finalizing = ! recording && engine.isCaptureFinalizing();
+    // [helper] STOP accepted and the helper still closing its files: the engine
+    // counts its take as rolling until it answers (externalRecording, cleared in
+    // endDaemonTake), so it refuses arms and inputs, but the take has ended. The
+    // cue's arms and inputs wait for the save as above. Taken for a rolling
+    // take, they were dropped under a status saying "recording", and the next
+    // take recorded the previous song's arm set and inputs.
+    const bool helperStopping = recording && captureMetadataPending && engine.isExternalRecording();
+    const bool hold = finalizing || helperStopping;
+    const bool rolling = recording && ! helperStopping;
     heldCueInputs.clear();
-    const auto patchInput = [this, &rec, finalizing] (int track, int input, int output)
+    const auto heldFor = [this, &rec] (int track) -> HeldCueInput&
     {
-        if (! finalizing) { engine.setTrackInputRouting (track, input); return; }
+        for (auto& h : heldCueInputs)
+            if (h.track == track) return h;
+        heldCueInputs.push_back ({ rec.getTrack (track).stripId, track });
+        return heldCueInputs.back();
+    };
+    const auto patchInput = [this, &rec, hold, &heldFor] (int track, int input, int output)
+    {
+        if (! hold) { engine.setTrackInputRouting (track, input); return; }
         auto& t = rec.getTrack (track);
         if (t.inputRouting.load (std::memory_order_relaxed) == juce::jmax (-1, input)) return;
-        heldCueInputs.push_back ({ t.stripId, track, input, output });
+        auto& h = heldFor (track);
+        h.input = input;
+        h.output = output;
     };
     const auto pairedLeft = [&rec, total] (int t)
     { return t >= 0 && t + 1 < total && rec.getTrack (t).isStereo.load (std::memory_order_relaxed); };
     const int n = (int) cue.strips.size();
     int missing = 0;   // snapshots whose strip is not in this mixer
+    juce::String wrapNotice;   // a recalled pair whose R runs off this device
     for (int i = 0; i < n; ++i)
     {
         const auto& s = cue.strips[(size_t) i];
@@ -283,6 +302,8 @@ void MainComponent::jumpToCue (int index)
             t.monitor.store (s.monitor, std::memory_order_relaxed);
             if (! recording)
                 t.armed.store (s.armed, std::memory_order_relaxed);
+            else if (helperStopping && t.armed.load (std::memory_order_relaxed) != s.armed)
+                heldFor (half).armed = s.armed;
         }
 
         // -2 is the default patch, the strip's own channel. The setter clamps
@@ -290,18 +311,22 @@ void MainComponent::jumpToCue (int index)
         const int input = s.inputRouting == -2 ? target : s.inputRouting;
         if (! pair)
         {
-            if (! recording) patchInput (target, input, s.outputRouting);
+            if (! rolling) patchInput (target, input, s.outputRouting);
             zynforge::vsc::recallOutput (engine, target, s.outputRouting);
             continue;
         }
-        const int output = s.outputRouting >= 0 ? pairStartChannel (s.outputRouting, engine.getCurrentDeviceOutputCount())
-                                                : s.outputRouting;
-        // R is always L + 1, on the device's last two when L asks for its last.
-        if (! recording)
+        // R is always L + 1. The cue's channels go in as they were saved, as a
+        // link keeps them: on a smaller device the live wrap decides what a
+        // channel past its last one hears (effectiveInputRouting), the status
+        // line says so (pairWrapNotice), and the show rig still records what
+        // was patched. Moved onto this device's last two here, the pair's show
+        // patch was saved one channel down.
+        const int output = s.outputRouting;
+        if (! rolling)
         {
-            const int left = pairStartChannel (input, engine.getCurrentDeviceInputCount());
-            patchInput (target,     left,                    output);
-            patchInput (target + 1, left < 0 ? -1 : left + 1, output >= 0 ? output + 1 : output);
+            patchInput (target,     input,                      output);
+            patchInput (target + 1, input < 0 ? -1 : input + 1, output >= 0 ? output + 1 : output);
+            if (! hold && wrapNotice.isEmpty()) wrapNotice = engine.pairWrapNotice (target);
         }
         zynforge::vsc::recallOutput (engine, target,     output);
         zynforge::vsc::recallOutput (engine, target + 1, output >= 0 ? output + 1 : output);
@@ -318,8 +343,11 @@ void MainComponent::jumpToCue (int index)
     showStatus ("Cue " + juce::String (index + 1) + " '" + cue.name + "' recalled -- "
                 + juce::String (n - missing) + " strips"
                 + (missing > 0 ? "; " + zynforge::counted (missing, "strip") + " in the cue not found" : juce::String())
-                + (recording ? " (arm + input held -- recording)"
-                   : ! heldCueInputs.empty() ? " (inputs held until the take is saved)" : ""));
+                + (rolling ? " (arm + input held -- recording)"
+                   : heldCueInputs.empty() ? ""
+                   : helperStopping ? " (arms and inputs held until the take is saved)"
+                   : " (inputs held until the take is saved)")
+                + (wrapNotice.isNotEmpty() ? "; " + wrapNotice : juce::String()));
 }
 
 // The take's save has ended (saveFinalizedCaptureMetadata): the inputs a cue
@@ -344,10 +372,29 @@ void MainComponent::applyHeldCueInputs()
     {
         const int track = find (h);
         if (track < 0) continue;   // strips can't be deleted or moved while a take saves
-        engine.setTrackInputRouting (track, h.input);
+        if (h.armed) rec.getTrack (track).armed.store (*h.armed, std::memory_order_relaxed);
+        if (! h.input) continue;
+        engine.setTrackInputRouting (track, *h.input);
         zynforge::vsc::recallOutput (engine, track, h.output);
     }
     lastTrackCount = -1;   // the strips' input boxes redraw
+}
+
+// What a cue stored now (+ Cue, Update) keeps for a strip. A recalled cue's
+// arms and inputs still held for the take's save are what the mixer is set to,
+// so they go in: read from TrackState alone, a cue stored in that window kept
+// the previous song's inputs, and was saved with them.
+zynforge::SetlistBar::StripSnapshot MainComponent::snapshotForCue (int track)
+{
+    auto& t = engine.getRecorder().getTrack (track);
+    auto s = snapshotStrip (t);
+    for (const auto& h : heldCueInputs)
+    {
+        if (h.track != track || h.stripId != t.stripId) continue;
+        if (h.input) s.inputRouting = *h.input;
+        if (h.armed) s.armed = *h.armed;
+    }
+    return s;
 }
 
 void MainComponent::promptCueName (const juce::String& title,
@@ -409,7 +456,7 @@ void MainComponent::addCueAtTransport()
         const int total = rec.getNumTracks();
         c.strips.reserve ((size_t) total);
         for (int i = 0; i < total; ++i)
-            c.strips.push_back (snapshotStrip (rec.getTrack (i)));
+            c.strips.push_back (snapshotForCue (i));
 
         cues.push_back (std::move (c));
         currentCueIndex = (int) cues.size() - 1;
@@ -477,7 +524,7 @@ void MainComponent::updateCueAtTransport()
     cue.strips.clear();
     cue.strips.reserve ((size_t) total);
     for (int i = 0; i < total; ++i)
-        cue.strips.push_back (snapshotStrip (rec.getTrack (i)));
+        cue.strips.push_back (snapshotForCue (i));
 
     setlistBar.setCues (cues, currentCueIndex);
     saveCueChanges ("Cue '" + cue.name + "' updated -- "
