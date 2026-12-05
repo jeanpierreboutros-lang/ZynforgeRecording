@@ -202,6 +202,20 @@ namespace zynforge::clipedit
         return found;
     }
 
+    // A locked clip with audio inside [start, end) on any of `tracks`: what
+    // makes prepareConsolidate refuse, said as such.
+    inline bool anyLockedIn (AudioEngine& engine, const std::vector<int>& tracks,
+                             juce::int64 start, juce::int64 end)
+    {
+        for (int track : tracks)
+            if (const auto* list = engine.tryClipsFor (track))
+                for (const auto& c : *list)
+                    if (c.locked && c.timelineStartSamples < end
+                        && c.timelineStartSamples + c.fileLengthSamples > start)
+                        return true;
+        return false;
+    }
+
     // Refusing the whole command is what keeps a group together: skipping one
     // locked clip would leave its peers changed and it behind.
     inline bool anyLocked (AudioEngine& engine, const std::vector<ClipRef>& clips)

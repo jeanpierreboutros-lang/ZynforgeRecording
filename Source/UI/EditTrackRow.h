@@ -802,6 +802,27 @@ namespace zynforge
             repaint();
         }
 
+        // The take files this row draws.
+        std::vector<juce::File> waveformFiles() const { return { currentFileL, currentFileR }; }
+
+        // A take rewrote these files at the same paths (a punch splices into
+        // the take in place). A clip on this row that plays one of them (a
+        // paste from that strip) has its own thumbnail of it, whose peaks stay
+        // in memory: re-read it, or the lane drew the audio from before.
+        void reloadOwnThumbnailsOf (const std::vector<juce::File>& rewritten)
+        {
+            bool reloaded = false;
+            for (auto& own : ownThumbs)
+                if (std::find (rewritten.begin(), rewritten.end(), own.file) != rewritten.end())
+                {
+                    applyThumbSource (*own.thumb, own.file, true);
+                    reloaded = true;
+                }
+            if (! reloaded) return;
+            overviewCache.clear();
+            repaint();
+        }
+
         // Drawn position of the playhead within this row, in pixels from
         // the start of the waveform pane. -1 = playhead not visible / no
         // session loaded.

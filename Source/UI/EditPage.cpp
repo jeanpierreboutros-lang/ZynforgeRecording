@@ -435,11 +435,21 @@ namespace zynforge
         // their peaks: rescanning them blanks lanes that are already right,
         // for longer the bigger the session. A row still holding its live
         // envelope rescans too: only its own rescan releases that hold.
+        // A clip on any other row that plays one of the files the take wrote
+        // (pasted from a captured strip) re-reads that file too: a punch
+        // rewrites the take at the same path.
         void refreshWaveformsOf (const std::set<int>& tracks)
         {
+            std::vector<juce::File> written;
+            for (auto& r : rows)
+                if (tracks.count (r->getTrackIndex()) > 0)
+                    for (const auto& f : r->waveformFiles())
+                        if (f != juce::File()) written.push_back (f);
             for (auto& r : rows)
                 if (tracks.count (r->getTrackIndex()) > 0 || r->isHoldingLiveEnvelope())
                     r->reloadCurrentWaveformFiles();
+                else
+                    r->reloadOwnThumbnailsOf (written);
         }
 
         // Live capture envelope: arm / disarm every row's live draw, and
@@ -1592,12 +1602,26 @@ namespace zynforge
         list->setViewportHeight (viewport.getHeight());
         // Apply the zoom factor -- content widens past the viewport when
         // zoom > 1; the horizontal scrollbar lights up to navigate.
-        const int contentW = rec
-            ? recordingContentWidth (viewport.getWidth(), zoom, liveSpan, baseSpan)
-            : juce::jmax (viewport.getWidth(),
-                          (int) ((float) viewport.getWidth() * zoom));
+        // Measured from the width beside the vertical scrollbar
+        // (getMaximumVisibleWidth; getViewWidth is capped by the content's own
+        // width): from the viewport's own width, fit zoom ran the lanes 8 px
+        // under that bar, hiding the session's end and a playhead parked
+        // there. The rows' height decides whether the bar shows, so size once
+        // more if laying them out brought it in or took it away.
+        const auto contentFor = [&] (int viewW)
+        {
+            return rec ? recordingContentWidth (viewW, zoom, liveSpan, baseSpan)
+                       : juce::jmax (viewW, (int) ((float) viewW * zoom));
+        };
+        int contentW = contentFor (viewport.getMaximumVisibleWidth());
         list->setSize (contentW, list->getHeight());
         list->resized();
+        if (const int fitted = contentFor (viewport.getMaximumVisibleWidth()); fitted != contentW)
+        {
+            contentW = fitted;
+            list->setSize (contentW, list->getHeight());
+            list->resized();
+        }
 
         // Push the same content width into the ruler so its
         // pixels-per-second matches the wave pane below it, and the current
@@ -1702,7 +1726,7 @@ namespace zynforge
     // that times the live span's growth (recordingContentWidth, as resized).
     double EditPage::contentWidthPerZoom() const
     {
-        const int viewW = juce::jmax (1, viewport.getWidth());
+        const int viewW = juce::jmax (1, viewport.getMaximumVisibleWidth());
         if (! engine.isRecording()) return (double) viewW;
         const auto& player = engine.getPlayer();
         const double rate = engine.getDeviceSampleRate() > 0.0

@@ -953,6 +953,10 @@ void MainComponent::editConsolidateSelection()
 void MainComponent::consolidateTracks (const std::vector<int>& targets, juce::int64 start, juce::int64 end)
 {
     if (! canMutateTimeline ("consolidating audio")) return;
+    // prepareConsolidate refuses a range holding a locked clip with the same
+    // null as a fault: say which, or the engineer looks for a disk problem.
+    if (zynforge::clipedit::anyLockedIn (engine, targets, start, end))
+    { showStatus ("A locked clip is in the range -- unlock it first"); return; }
     if (! sessionJobs.reserve())
     { showStatus ("Wait for the session operation to finish"); return; }
     const auto before = std::make_shared<juce::var> (engine.playlistsToJson());
