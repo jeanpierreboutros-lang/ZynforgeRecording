@@ -620,6 +620,18 @@ private:
     void updateTransportLabels();
     juce::File makeNewSessionDir() const;   // none when Local Storage's drive is missing
     juce::String missingLocalStorage() const;
+    // Backup and mirror drives belong to the session they were picked in
+    // (owner, 2026-12-05). The setting names it, or says they were picked with
+    // no session open, for the next one. No setting (an older build): an
+    // earlier session's. See settleCopyDrivesForNewSession.
+    static constexpr const char* kCopyDrivesOwnerKey = "copyDrivesOwner";
+    static constexpr const char* kCopyDrivesForNextSession = "next session";
+    void ownCopyDrives (const juce::File& session);   // none: the next session
+    bool copyDrivesForNextSession() const;
+    juce::String clearCopyDrives();
+    juce::String settleCopyDrivesForNewSession (const juce::File& session);
+    juce::String newSessionStatus (const juce::String& status);
+    juce::String copyDrivesNote;   // what the last createSessionFolderStructure did to the drives
     juce::File getSessionsRoot() const;
     void timerCallback() override;
     // timerCallback's steps (MainComponentTimer.cpp), in call order.

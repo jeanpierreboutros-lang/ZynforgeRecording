@@ -1762,6 +1762,8 @@ void MainComponent::completeAudioImport (const juce::Array<juce::File>& picks)
             const int loaded = self->engine.loadSession (sessionDir, ! newSession);
             if (! newSession) self->engine.loadPlaylistsFromJson (savedEdits);
             else if (loaded > 0) self->engine.claimMixerFor (sessionDir);
+            // An import that made its session is a new session (owner, 2026-12-05).
+            const auto drivesNote = newSession ? self->settleCopyDrivesForNewSession (sessionDir) : juce::String();
             const bool saved = self->saveSessionStateTo (sessionDir);
             self->engine.setSessionTransitionActive (false);
             if (self->editPage != nullptr)
@@ -1789,7 +1791,8 @@ void MainComponent::completeAudioImport (const juce::Array<juce::File>& picks)
                     ? " -- WARNING: " + juce::String (result.clipped) + " went over full scale and CLIPPED"
                     : juce::String())
                 + " -- loaded " + juce::String (loaded) + " for playback"
-                + (saved ? juce::String() : juce::String ("; WARNING: session state was not saved")));
+                + (saved ? juce::String() : juce::String ("; WARNING: session state was not saved"))
+                + (drivesNote.isNotEmpty() ? "; " + drivesNote : juce::String()));
         };
     }, "Import");
 }
@@ -1935,10 +1938,13 @@ void MainComponent::completeSaveAs (const juce::File& source, const juce::File& 
         }
         engine.setActiveSessionDir (dest);
         engine.claimMixerFor (dest);
+        // No session was open, so this is a new one (owner, 2026-12-05).
+        const auto drivesNote = settleCopyDrivesForNewSession (dest);
         const bool ok = saveSessionStateTo (dest);
         sessionJobs.release();
-        showStatus (ok ? "Saved As -> " + dest.getFileName()
-                       : "Save As failed -- check permissions / free space");
+        showStatus ((ok ? "Saved As -> " + dest.getFileName()
+                        : juce::String ("Save As failed -- check permissions / free space"))
+                    + (drivesNote.isNotEmpty() ? "; " + drivesNote : juce::String()));
         return;
     }
 
@@ -3006,6 +3012,56 @@ juce::File MainComponent::makeNewSessionDir() const
     return root.getNonexistentChildFile ("Session_" + stamp, {}, false);
 }
 
+// Backup and mirror drives belong to the session they were picked in (owner,
+// 2026-12-05). Applied with a session open, it owns them; applied with none
+// open (an empty `session`), the next session made does.
+void MainComponent::ownCopyDrives (const juce::File& session)
+{
+    zynforge::updateSettings (engine.getAppProps(), [&session] (juce::PropertiesFile& p)
+    {
+        p.setValue (kCopyDrivesOwnerKey, session == juce::File() ? juce::String (kCopyDrivesForNextSession)
+                                                                 : session.getFullPathName());
+    });
+}
+
+bool MainComponent::copyDrivesForNextSession() const
+{
+    auto* props = engine.getAppProps();
+    return props != nullptr && props->getValue (kCopyDrivesOwnerKey) == kCopyDrivesForNextSession;
+}
+
+// The backup and the mirrors go together, and the settings with them; no file
+// on any drive is touched. The status line's words when something was set.
+// Every caller is about to make a session folder with no take rolling, so the
+// setters cannot refuse.
+juce::String MainComponent::clearCopyDrives()
+{
+    const bool had = engine.getBackupDirectory() != juce::File() || ! engine.getMirrors().empty();
+    const bool cleared = engine.setBackupDirectory ({}) && engine.setMirrors ({});
+    return had && cleared ? juce::String ("backup and mirror drives cleared -- pick this show's drives") : juce::String();
+}
+
+// Every way a new session folder is made comes here before a take can open in
+// it: New Session (createSessionFolderStructure), Import and Save As with no
+// session open. A RECORD with none open does the same in runRecordPlan, around
+// its take. Drives picked for the next session stay and become this one's; any
+// others are an earlier session's, and go (fcb4129, owner 2026-12-04). So does
+// the last take's BACKUP !. Returns the status line's note when drives went.
+juce::String MainComponent::settleCopyDrivesForNewSession (const juce::File& session)
+{
+    engine.forgetWriteFailures();
+    const auto note = copyDrivesForNextSession() ? juce::String() : clearCopyDrives();
+    ownCopyDrives (session);
+    return note;
+}
+
+// A New Session's status line, with what happened to the drives.
+juce::String MainComponent::newSessionStatus (const juce::String& status)
+{
+    const auto note = std::exchange (copyDrivesNote, {});
+    return note.isEmpty() ? status : status + "; " + note;
+}
+
 // The Local Storage folder the engineer chose, when it cannot be reached (its
 // drive is not mounted). Empty when it can, or when none was chosen.
 juce::String MainComponent::missingLocalStorage() const
@@ -3032,6 +3088,7 @@ juce::File MainComponent::createSessionFolderStructure (const zynforge::NewSessi
     // (a remote RECORD). Clearing the strips would re-patch that take live,
     // and STOP would then save the wiped state over the real session.
     sessionCreateRefusal.clear();
+    copyDrivesNote.clear();
     if (engine.isRecording() || engine.isCaptureFinalizing())
         return {};
 
@@ -3108,12 +3165,11 @@ juce::File MainComponent::createSessionFolderStructure (const zynforge::NewSessi
     // caller has applied its template, so that is not an undo step either.
     undoManager.clearUndoHistory();
     mixerUndoReady = false;
-    // The backup and mirror drives are app settings, so they outlived the last
-    // session: its copies would have gone on writing to the last show's drives.
-    // A new session starts with none (owner, 2026-12-04) and BACKUP OFF says so
-    // until one is picked. Only the settings go; no file on any drive is touched.
-    // Neither setter can refuse here: the take guard above already returned.
-    engine.setBackupDirectory ({});
-    (void) engine.setMirrors ({});
+    // The backup and mirror drives are app settings, so they outlive a session:
+    // its copies would have gone on writing to the last show's drives. A new
+    // session starts with none (owner, 2026-12-04) unless they were picked for
+    // it, with no session open (2026-12-05). The caller's status line says
+    // which (newSessionStatus). The take guard above means nothing refuses.
+    copyDrivesNote = settleCopyDrivesForNewSession (sessionFolder);
     return sessionFolder;
 }

@@ -255,6 +255,18 @@ namespace zynforge
         return true;
     }
 
+    bool MultitrackRecorder::forgetWriteFailures (bool backupOnly) noexcept
+    {
+        if (isRecording() || isFinalizing()) return false;
+        backupFailed.store (false, std::memory_order_relaxed);
+        if (backupOnly) return true;
+        primaryFailed.store (false, std::memory_order_relaxed);
+        mirrorFailed.store (false, std::memory_order_relaxed);
+        mirrorsSkippedAtStart.store (0, std::memory_order_relaxed);
+        latches->mirrorsDropped.store (0, std::memory_order_relaxed);
+        return true;
+    }
+
     void MultitrackRecorder::addTrack()
     {
         if (isRecording() || isFinalizing()) return;

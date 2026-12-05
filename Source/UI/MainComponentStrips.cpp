@@ -831,8 +831,8 @@ void MainComponent::completeSessionFromCsv (const juce::File& f)
     loadUILayoutFromActiveSession();
     const bool saved = saveSessionStateTo (dir);   // persist the names + strip count now
 
-    showStatus ("New session '" + dir.getFileName() + "' with " + juce::String (names.size())
-                + " channels from " + f.getFileName() + notSavedWarning (saved));
+    showStatus (newSessionStatus ("New session '" + dir.getFileName() + "' with " + juce::String (names.size())
+                + " channels from " + f.getFileName() + notSavedWarning (saved)));
 }
 
 // The strips exist only in memory until this first save lands, and the next
@@ -1075,5 +1075,5 @@ void MainComponent::buildSessionFromConsole (const std::map<int, juce::String>& 
                << " of " << stereoPairsAsked << " link states arrived, so check the rest by hand";
     else
         status << ", " << zynforge::counted (pairsLinked, "stereo pair") << " linked";
-    showStatus (status + notSavedWarning (saved));
+    showStatus (newSessionStatus (status + notSavedWarning (saved)));
 }

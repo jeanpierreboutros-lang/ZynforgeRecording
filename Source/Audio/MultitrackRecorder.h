@@ -477,6 +477,11 @@ namespace zynforge
         // Any mirror failed during the active take? Cleared at start.
         bool anyMirrorFailed() const noexcept;
         bool       hasBackupFailed() const noexcept         { return backupFailed.load (std::memory_order_relaxed); }
+        // The last take's write-failure latches belong to it, its session and
+        // the drives that failed: a session made or opened forgets them all,
+        // another backup folder the backup's (owner, 2026-12-05). False, and
+        // nothing forgotten, under a take or its finalization: STOP reads them.
+        bool forgetWriteFailures (bool backupOnly) noexcept;
         bool hasRecoveryMarkerFailed() const noexcept
         {
             return recoveryMarkerFailed.load (std::memory_order_relaxed);

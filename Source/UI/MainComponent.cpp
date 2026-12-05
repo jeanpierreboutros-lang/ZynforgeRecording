@@ -279,10 +279,21 @@ void MainComponent::runRecordPlan (RecordStartPlan& plan)
         return;
     }
     applyRecordAutoRouting (plan);
+    // A take into a new folder makes a new session. An earlier session's drives
+    // go before it opens, while the setters can still answer; drives picked for
+    // the next session become this one's once it rolls (owner, 2026-12-05).
+    const bool newSession = ! plan.continueTake && plan.dir != engine.getActiveSessionDir();
+    const auto drivesNote = newSession && ! copyDrivesForNextSession() ? clearCopyDrives() : juce::String();
     // Steps from the session this take is leaving would land on its clips.
     const bool leavesLoadedSession = engine.getPlayer().isLoaded() && engine.getPlayer().getSessionDir() != plan.dir;
     if (daemonModeActive()) startDaemonTake (plan);
     else if (! startSelectionPunch (plan)) startLocalTake (plan);
+    if (newSession && engine.isRecording())
+    {
+        ownCopyDrives (plan.dir);
+        if (drivesNote.isNotEmpty())
+            statusLabel.setText (statusLabel.getText() + "; " + drivesNote, juce::dontSendNotification);
+    }
     // A punch edits this Mac's own take, so it is not a take the twin joins.
     // This Mac's capture is already running before the link hears of it.
     if (! punch && engine.isRecording()) twinLink.noteLocalTakeStarted();
@@ -1571,7 +1582,10 @@ void MainComponent::onBackupClicked()
         {
             if (self != nullptr) self->showStatus (refusal);
         },
-        [self] (const juce::File& dir) { return self != nullptr && self->applyBackupFolder (dir); } });
+        [self] (const juce::File& dir) { return self != nullptr && self->applyBackupFolder (dir); },
+        // Applied: the drives are the open session's, or the next one's when
+        // none is open (owner, 2026-12-05).
+        [self] { if (self != nullptr) self->ownCopyDrives (self->engine.getActiveSessionDir()); } });
 }
 
 bool MainComponent::applyBackupFolder (const juce::File& dir)

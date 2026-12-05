@@ -409,14 +409,14 @@ bool MainComponent::createSessionFromWelcome (const zynforge::WelcomeDialog::New
     {
         applySessionTemplate (defaultTemplate);
         if (! saveSessionStateTo (sessionFolder))
-            showStatus ("Session created, but its default template state could not be saved");
+            showStatus (newSessionStatus ("Session created, but its default template state could not be saved"));
         else
-            showStatus ("Session created from "
-                              + defaultTemplate.getFileNameWithoutExtension());
+            showStatus (newSessionStatus ("Session created from "
+                              + defaultTemplate.getFileNameWithoutExtension()));
     }
     else
-        showStatus ("Session created: " + sessionFolder.getFileName()
-                          + " -- add channels with +CH");
+        showStatus (newSessionStatus ("Session created: " + sessionFolder.getFileName()
+                          + " -- add channels with +CH"));
     return true;
 }
 
@@ -603,14 +603,14 @@ void MainComponent::launchNewSessionDialog (juce::File templateFile)
         {
             self->applySessionTemplate (selectedTemplate);
             if (! self->saveSessionStateTo (sessionFolder))
-                self->showStatus ("Session created, but its template state could not be saved");
+                self->showStatus (self->newSessionStatus ("Session created, but its template state could not be saved"));
             else
-                self->showStatus ("New session '" + sessionFolder.getFileName() + "' from "
-                                  + selectedTemplate.getFileNameWithoutExtension());
+                self->showStatus (self->newSessionStatus ("New session '" + sessionFolder.getFileName() + "' from "
+                                  + selectedTemplate.getFileNameWithoutExtension()));
         }
         else
-            self->showStatus ("New session '" + sessionFolder.getFileName()
-                              + "' -- add channels with +CH and arm REC to capture");
+            self->showStatus (self->newSessionStatus ("New session '" + sessionFolder.getFileName()
+                              + "' -- add channels with +CH and arm REC to capture"));
     });
 }
 

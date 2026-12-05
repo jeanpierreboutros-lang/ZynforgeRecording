@@ -43,8 +43,9 @@ namespace zynforge
         // What the header knows about the backup folder. Message thread.
         struct Host
         {
-            std::function<void (const juce::String&)> backupRefused;      // a picked folder can't be used
+            std::function<void (const juce::String&)> backupRefused;      // a picked folder, or an Apply, refused
             std::function<bool (const juce::File&)>   applyBackupFolder;  // false when a take owns the recorder
+            std::function<void()>                     applied;            // every drive written, as shown
         };
 
         // Open the modal. Shows the backup and the mirrors as editable rows
@@ -174,6 +175,13 @@ namespace zynforge
                 refreshPathDisplay();
             }
 
+            // The row's config was read again (Content::reloadFromEngine).
+            void refreshFromConfig()
+            {
+                formatBox.setSelectedId ((int) cfg.format + 1, juce::dontSendNotification);
+                refreshPathDisplay();
+            }
+
             // Greyed while a take is rolling -- the recorder refuses the change,
             // so the controls must not look live.
             void setRowEnabled (bool on)
@@ -288,6 +296,7 @@ namespace zynforge
                 working = engine.getMirrors();
                 backup.root   = engine.getBackupDirectory();
                 backup.format = engine.getRecorder().getBackupCaptureFormat();
+                openedOver    = engineDrives();
 
                 titleHint.setText ("The backup and each mirror write a full parallel copy of every armed "
                                    "track to their own drive, in their own format.",
@@ -576,6 +585,31 @@ namespace zynforge
                 return false;
             }
 
+            // The session and the drives set now. The panel edits a copy of the
+            // drives it opened over, so it must not write that copy once these
+            // moved under it: a New Session clears them (owner, 2026-12-05), and
+            // a session opened behind it is not the one they were checked for.
+            juce::String engineDrives() const
+            {
+                juce::String key;
+                key << engine.getActiveSessionDir().getFullPathName() << "|" << engine.getBackupDirectory().getFullPathName()
+                    << "|" << (int) engine.getRecorder().getBackupCaptureFormat();
+                for (const auto& m : engine.getMirrors()) key << "|" << m.root.getFullPathName() << ":" << (int) m.format;
+                return key;
+            }
+
+            // Shows what is set now in place of the copy it was editing.
+            void reloadFromEngine()
+            {
+                working = engine.getMirrors();
+                backup.root   = engine.getBackupDirectory();
+                backup.format = engine.getRecorder().getBackupCaptureFormat();
+                openedOver    = engineDrives();
+                rebuildRows();
+                backupRow->refreshFromConfig();
+                refreshAllRows();
+            }
+
             void layoutRows()
             {
                 const int w = juce::jmax (0, rowView.getWidth() - 12);   // leave the scrollbar
@@ -657,6 +691,19 @@ namespace zynforge
                     return;
                 }
 
+                // Never a stale copy: a New Session, or a session opened, while
+                // this was up changed what it was editing (DLG-02). Refused out
+                // loud, and the rows show what is set now.
+                if (engineDrives() != openedOver)
+                {
+                    reloadFromEngine();
+                    const juce::String why ("The session or its drives changed while Backup & Mirror Drives was open"
+                                            " -- nothing was changed; check the drives shown now, then Apply");
+                    status.setText (why, juce::dontSendNotification);
+                    if (host.backupRefused) host.backupRefused (why);
+                    return;
+                }
+
                 // Keep every row the engineer actually pointed at a folder --
                 // even one whose drive isn't mounted RIGHT NOW. The old filter
                 // silently DROPPED an unmounted mirror, so a show recorded with
@@ -697,12 +744,15 @@ namespace zynforge
                                     juce::dontSendNotification);
                     return;
                 }
-                if (! engine.setBackupFormat (backup.format) || ! engine.setMirrors (cleaned))
+                const bool allSet = engine.setBackupFormat (backup.format) && engine.setMirrors (cleaned);
+                openedOver = engineDrives();   // what is set now is this panel's own doing
+                if (! allSet)
                 {
                     status.setText ("Recording started -- the drives were not all changed.",
                                     juce::dontSendNotification);
                     return;
                 }
+                if (host.applied) host.applied();
                 close (true);
             }
 
@@ -729,11 +779,23 @@ namespace zynforge
             bool                                             lastRecording { false };
             std::optional<std::vector<RootCheck>>            checks;          // see checkRoots
             juce::String                                     checkedRoots;    // the roots `checks` describe
+            juce::String                                     openedOver;      // engineDrives() this edits
         };
+
+        // The one open panel. Two would each edit their own copy of the drives,
+        // and the last Apply would undo the other's.
+        inline juce::Component::SafePointer<juce::DialogWindow> openPanel;
     }
 
     inline juce::DialogWindow* BackupMirrorDialog::launch (AudioEngine& engine, Host host)
     {
+        // A second open (the menu bar stays live behind the modal, or pre-flight's
+        // Fix) brings the one already open forward.
+        if (auto* open = backupdlg::openPanel.getComponent(); open != nullptr && open->isCurrentlyModal (false))
+        {
+            open->toFront (true);
+            return open;
+        }
         auto content = std::make_unique<backupdlg::Content> (engine, std::move (host));
         juce::DialogWindow::LaunchOptions opts;
         opts.dialogTitle             = "Backup & Mirror Drives";
@@ -744,6 +806,8 @@ namespace zynforge
         opts.useNativeTitleBar       = true;
         opts.resizable               = false;
         opts.content.setOwned (content.release());
-        return launchClosesForTake (opts);   // as Cancel: the recorder refuses these under a take
+        auto* window = launchClosesForTake (opts);   // as Cancel: the recorder refuses these under a take
+        backupdlg::openPanel = window;
+        return window;
     }
 }
