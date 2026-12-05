@@ -330,6 +330,7 @@ target_sources(ZynforgeRecordingTests PRIVATE
     Source/Tests/TransportBarAccessibilityTests.cpp
     Source/Tests/UiFixTests.cpp
     Source/Tests/Fix20261124CaptureTests.cpp
+    Source/Tests/Fix20261205CapTests.cpp
 )
 
 target_compile_definitions(ZynforgeRecordingTests PRIVATE
