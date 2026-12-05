@@ -1600,8 +1600,12 @@ bool MainComponent::applyBackupFolder (const juce::File& dir)
         showStatus ("Backup folder not changed -- a take is rolling or finalizing");
         return false;
     }
-    showStatus (dir == juce::File() ? juce::String ("Backup off -- takes are written to the session's drive only")
-                                    : "Backup folder -> " + dir.getFileName());
+    // The dialog sets the mirrors first, so these are the ones that copy now.
+    const auto mirrors = (int) engine.getMirrors().size();
+    showStatus (dir != juce::File() ? "Backup folder -> " + dir.getFileName()
+                : mirrors == 0      ? juce::String ("Backup off -- takes are written to the session's drive only")
+                : mirrors == 1      ? juce::String ("Backup off -- the mirror drive still copies the takes")
+                                    : "Backup off -- " + juce::String (mirrors) + " mirror drives still copy the takes");
     return true;
 }
 

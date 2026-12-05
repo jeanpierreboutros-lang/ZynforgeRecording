@@ -58,13 +58,27 @@ namespace zynforge
         static juce::String backupFolderRefusal (const juce::File& folder, const juce::File& activeSession,
                                                  const juce::File& sessionsRoot = {})
         {
-            if ((! folder.isDirectory() && ! folder.createDirectory().wasOk())
-                || ! preflight::volumeWritable (folder))
+            if (! folderWritable (folder))
                 return "Backup folder is not writable";
             auto rejection = MultitrackRecorder::mirrorRootRejection (folder, activeSession, {}, {});
             if (rejection.isEmpty() && activeSession == juce::File())
                 rejection = sessionsRootRejection (folder, sessionsRoot);
             return rejection.isNotEmpty() ? "Backup folder rejected: " + rejection : juce::String();
+        }
+
+        // A mirror on a drive that can't be written (NTFS on macOS, a locked
+        // card) is refused when it is picked, as the backup is. Its other
+        // refusals are the row's own (Content::checkRoots), shown before Apply.
+        static juce::String mirrorFolderRefusal (const juce::File& folder)
+        {
+            return folderWritable (folder) ? juce::String() : juce::String ("Mirror folder is not writable");
+        }
+
+        // Makes a folder that does not exist yet, as the chooser's New Folder
+        // would, and writes a probe file in it. Asks the folder's drive.
+        static bool folderWritable (const juce::File& folder)
+        {
+            return (folder.isDirectory() || folder.createDirectory().wasOk()) && preflight::volumeWritable (folder);
         }
 
         // With no session open the next one is made in the sessions folder, so
@@ -253,7 +267,7 @@ namespace zynforge
             void pickFolder()
             {
                 chooser = std::make_unique<juce::FileChooser> (
-                    acceptCb ? "Pick a backup folder (recordings are copied here)" : "Pick a mirror drive root",
+                    index < 0 ? "Pick a backup folder (recordings are copied here)" : "Pick a mirror drive root",
                     chooserStart (cfg.root),
                     "");
                 const auto flags = juce::FileBrowserComponent::openMode
@@ -558,19 +572,20 @@ namespace zynforge
             // time is a refusal that says so. The window is back within the wait
             // either way, so a take started behind it can still close it.
             static juce::String pickRefusal (const juce::File& folder, const juce::File& session,
-                                             const juce::File& sessionsRoot)
+                                             const juce::File& sessionsRoot, bool mirror = false)
             {
                 const auto answer = preflight::withinTime (preflight::kDriveWaitMs,
-                    [folder, session, sessionsRoot, stall = rootCheckStallForTests]
+                    [folder, session, sessionsRoot, mirror, stall = rootCheckStallForTests]
                     {
                         if (stall) stall();
                         // Given up on: nobody reads the answer, so nothing is made.
                         if (preflight::probeCancelled()) return juce::String();
-                        return BackupMirrorDialog::backupFolderRefusal (folder, session, sessionsRoot);
+                        return mirror ? BackupMirrorDialog::mirrorFolderRefusal (folder)
+                                      : BackupMirrorDialog::backupFolderRefusal (folder, session, sessionsRoot);
                     });
                 return answer.has_value()
                     ? *answer
-                    : "Backup folder not taken -- its drive did not answer within "
+                    : juce::String (mirror ? "Mirror" : "Backup") + " folder not taken -- its drive did not answer within "
                       + juce::String (preflight::kDriveWaitMs / 1000.0, 1) + " s; pick it again once the drive responds";
             }
 
@@ -578,7 +593,17 @@ namespace zynforge
             // picking it. An offline drive already saved here is left alone.
             bool acceptBackup (const juce::File& folder)
             {
-                const auto refusal = pickRefusal (folder, engine.getActiveSessionDir(), nextSessionsRoot());
+                return accept (pickRefusal (folder, engine.getActiveSessionDir(), nextSessionsRoot()));
+            }
+
+            // A mirror's drive is asked the same way (DLG-07).
+            bool acceptMirror (const juce::File& folder)
+            {
+                return accept (pickRefusal (folder, {}, {}, true));
+            }
+
+            bool accept (const juce::String& refusal)
+            {
                 if (refusal.isEmpty()) return true;
                 status.setText (refusal, juce::dontSendNotification);
                 if (host.backupRefused) host.backupRefused (refusal);
@@ -633,7 +658,7 @@ namespace zynforge
                         [this] (int idx) { removeRow (idx); },
                         [this] { refreshAllRows(); },
                         [this] (const juce::File& f, int selfIdx) { return f == juce::File() ? juce::String() : checkFor (selfIdx).rejection; },
-                        std::function<bool (const juce::File&)>(),
+                        [this] (const juce::File& f) { return acceptMirror (f); },
                         [this] (int idx) { return noteFor (idx); });
                     row->setRowEnabled (! lastRecording);
                     rowHolder.addAndMakeVisible (*row);
@@ -736,19 +761,23 @@ namespace zynforge
                     cleaned.push_back (m);                     // keep even if not mounted now
                 }
 
-                // Each of these lost a race with RECORD if it says no.
-                if (backup.root != engine.getBackupDirectory()
-                    && (! host.applyBackupFolder || ! host.applyBackupFolder (backup.root)))
+                // Each of these lost a race with RECORD if it says no. The
+                // mirrors go first, so the backup's status line can say what
+                // still copies the takes when the backup goes off (MAIN-07).
+                const bool mirrorsSet = engine.setBackupFormat (backup.format) && engine.setMirrors (cleaned);
+                const bool backupSet  = mirrorsSet
+                    && (backup.root == engine.getBackupDirectory()
+                        || (host.applyBackupFolder && host.applyBackupFolder (backup.root)));
+                openedOver = engineDrives();   // what is set now is this panel's own doing
+                if (! mirrorsSet)
                 {
-                    status.setText ("Recording started -- the backup folder was not changed.",
+                    status.setText ("Recording started -- the drives were not all changed.",
                                     juce::dontSendNotification);
                     return;
                 }
-                const bool allSet = engine.setBackupFormat (backup.format) && engine.setMirrors (cleaned);
-                openedOver = engineDrives();   // what is set now is this panel's own doing
-                if (! allSet)
+                if (! backupSet)
                 {
-                    status.setText ("Recording started -- the drives were not all changed.",
+                    status.setText ("Recording started -- the backup folder was not changed.",
                                     juce::dontSendNotification);
                     return;
                 }
