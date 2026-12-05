@@ -4,6 +4,7 @@
 #include "../Theme/DialogChrome.h"
 #include "AddTracksDialog.h"
 #include "AudioDeviceDialog.h"
+#include "BackupMirrorDialog.h"
 #include "Meterbridge.h"
 #include "NewSessionDialog.h"
 #include "PatchPage.h"
@@ -575,6 +576,8 @@ MainComponent::~MainComponent()
     engine.getMarkers().onSaveTrouble = nullptr;
     zynforge::AudioDeviceDialog::closeSelfOwned();
     delete twinDialog.getComponent();
+    // Its 4 Hz timer reads this engine (ASan: stack-use-after-scope).
+    delete zynforge::backupdlg::openPanel.getComponent();
     twinLink.stop();
 
     // Cancel + join any in-flight session job (bounce, export, copy) now,

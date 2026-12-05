@@ -400,6 +400,25 @@ public:
             dismissModals();
         }
 
+        // ASan found the panel's 4 Hz timer reading the engine of a window
+        // already gone (stack-use-after-scope in Content::timerCallback).
+        beginTest ("Backup & Mirror Drives closes with the window whose engine it reads");
+        {
+            juce::Component::SafePointer<juce::DialogWindow> panel;
+            {
+                auto main = std::make_unique<MainComponent>();
+                main->stopTimer();
+                main->engine.prepareForTests (48000, 256);
+                main->onBackupClicked();
+                panel = backupdlg::openPanel;
+                expect (panel != nullptr, "setup: the panel did not open");
+                main.reset();
+            }
+            expect (panel == nullptr, "Backup & Mirror Drives outlived the window whose engine its timer reads");
+            delete panel.getComponent();
+            dismissModals();
+        }
+
         beginTest ("Apply after a New Session made behind Backup & Mirror Drives refuses, reloads and writes nothing back");
         {
             Folder show; writeSavedShow (show); expect (writeAudio (show.track (1)));
