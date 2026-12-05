@@ -651,6 +651,22 @@ report "playback reads clip lists without the editors' lock" \
        "the render, prepareJump and cueUpcoming read the published ClipSet; take clipsLock only on the editing side" \
        "$(sed '/^$/d' <<<"$HITS")"
 
+# ── A SMART reading follows its volume, not a path ──────────────────────────
+# To a path test the internal disk's folders are /Users and /private/var, and
+# to statfs they are /System/Volumes/Data: a take that RECORD started in a new
+# folder there lost the drive's SMART reading for the whole take (2026-12-05,
+# MAIN-03). noteSmartDrives compares statfs volume ids.
+HITS=""
+BODY=$(sed -n '/^void MainComponent::noteSmartDrives/,/^}/p' Source/UI/MainComponentTimer.cpp 2>/dev/null | sed 's,//.*,,')
+if [[ -z "$BODY" ]]; then
+    HITS="Source/UI/MainComponentTimer.cpp: noteSmartDrives moved; point this rule at it"
+elif grep -qE 'isAChildOf|getParentDirectory|volumeMountPointFor' <<<"$BODY"; then
+    HITS="Source/UI/MainComponentTimer.cpp (noteSmartDrives): decides a drive by its path"
+fi
+report "a SMART reading follows its volume id, not a path" \
+       "compare the folder's statfs id (smartVolumeWithin) with the id the reading was taken on" \
+       "$HITS"
+
 # ── A 16-bit export is dithered ─────────────────────────────────────────────
 # JUCE's 16-bit writers keep the top 16 bits of an int32, a plain shift, so a
 # deeper source handed to them straight was floored (2026-12-05, EXP-05). Each

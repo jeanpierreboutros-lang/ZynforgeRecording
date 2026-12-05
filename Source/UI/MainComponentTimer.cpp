@@ -406,7 +406,7 @@ void MainComponent::updateClockAndDiskCadence (double deviceSR)
     BigClockPanel::Mode m = BigClockPanel::Mode::Idle;
     juce::int64 elapsed = 0;
     double      timerSR = deviceSR;
-    // Which drives the SMART readings are for. Paths only, no disk.
+    // Which drives the SMART readings are for. Paths only, unless one changed.
     noteSmartDrives();
     // A marker list a drive did not take is written again every few seconds,
     // on a thread of its own, until it lands.
@@ -871,12 +871,43 @@ void MainComponent::showRecordRefusal (const juce::String& reason)
     if (! alarmBanner.isFullyShown (reason)) showStatus (reason);
 }
 
+// The volume a folder is on, by statfs identity; 0 when the folder is not
+// there. The internal disk's folders sit on /System/Volumes/Data under other
+// names (/Users, /private/var), so a path says nothing about its drive.
+static juce::uint64 smartVolumeOf (const juce::File& folder)
+{
+    if (folder == juce::File()) return 0;
+    if (const auto hook = std::atomic_load (&MainComponent::smartVolumeForTests)) return (*hook) (folder);
+    const auto reading = VolumeProbe::readVolume (folder);
+    return reading.rootExists ? reading.volumeId : 0;
+}
+
+// smartVolumeOf on a thread of its own: a folder whose drive does not answer
+// within waitMs is on no volume this window can vouch for.
+static juce::uint64 smartVolumeWithin (const juce::File& folder, int waitMs)
+{
+    struct Answer
+    {
+        juce::WaitableEvent       done { true };
+        std::atomic<juce::uint64> volume { 0 };
+    };
+    auto answer = std::make_shared<Answer>();
+    if (! juce::Thread::launch ([answer, folder]
+                                {
+                                    answer->volume.store (smartVolumeOf (folder));
+                                    answer->done.signal();
+                                }))
+        return 0;
+    return answer->done.wait (waitMs) ? answer->volume.load() : 0;
+}
+
 // The folders the SMART readings are for: the open session's, or with none
 // open the folder the next session is made in (RECORD makes one there), and
 // the backup's. A reading stays for a folder on the volume it was read from, so
 // the session RECORD makes keeps it, and goes for a folder anywhere else. The
-// drive is read again soon either way. Paths only: this runs every tick, during
-// takes too, and touches no drive.
+// drive is read again soon either way. This runs every tick, during takes too:
+// it compares paths, and asks a drive (smartVolumeWithin) only when a folder
+// has changed.
 void MainComponent::noteSmartDrives()
 {
     auto session = engine.getActiveSessionDir();
@@ -884,11 +915,15 @@ void MainComponent::noteSmartDrives()
     const auto backup = engine.getRecorder().getBackupDirectory();
     if (session == smartPrimaryFor && backup == smartBackupFor) return;
 
-    // "/" holds every other drive under /Volumes, so nothing counts as on it.
-    const auto onVolume = [] (const juce::File& folder, const juce::File& volume)
+    // A reading belongs to the volume it was read from, by its statfs id, and
+    // a folder on that volume keeps it, whatever its path: RECORD with no
+    // session makes a folder of its own, and on the internal disk a path test
+    // dropped the reading for the whole take. Asked only when a folder changes,
+    // for at most a quarter second; a folder that does not answer is not that
+    // drive.
+    const auto onVolume = [] (const juce::File& folder, juce::uint64 volume)
     {
-        return volume != juce::File() && volume.getParentDirectory() != volume
-            && (folder == volume || folder.isAChildOf (volume));
+        return volume != 0 && smartVolumeWithin (folder, 250) == volume;
     };
     if (session != smartPrimaryFor)
     {
@@ -896,7 +931,7 @@ void MainComponent::noteSmartDrives()
         if (! onVolume (session, smartPrimaryVolume))
         {
             smartPrimaryStatus.store (-1, std::memory_order_relaxed);
-            smartPrimaryVolume = juce::File();
+            smartPrimaryVolume = 0;
         }
     }
     if (backup != smartBackupFor)
@@ -905,7 +940,7 @@ void MainComponent::noteSmartDrives()
         if (! onVolume (backup, smartBackupVolume))
         {
             smartBackupStatus.store (-1, std::memory_order_relaxed);
-            smartBackupVolume = juce::File();
+            smartBackupVolume = 0;
         }
     }
     smartPollAtTick = juce::jmin (smartPollAtTick, smartIdleTick + 10);   // 1 s of idle
@@ -929,7 +964,7 @@ void MainComponent::pollSmartStatusAsync()
 
     const auto sessionDir = smartPrimaryFor;
     const auto backupDir  = smartBackupFor;
-    struct Reading { int status { -1 }; juce::File volume; };
+    struct Reading { int status { -1 }; juce::uint64 volume { 0 }; };
 
     juce::Component::SafePointer<MainComponent> self (this);
     juce::Thread::launch ([self, sessionDir, backupDir, gate = smartGate.gate]
@@ -948,7 +983,7 @@ void MainComponent::pollSmartStatusAsync()
         {
             if (folder == juce::File()) return Reading {};   // none configured
             Reading reading;
-            reading.volume = MultitrackRecorder::volumeMountPointFor (folder);
+            reading.volume = smartVolumeOf (folder);
             if (hook != nullptr)
             {
                 if (! stillIdle()) return std::nullopt;
