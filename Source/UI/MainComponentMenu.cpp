@@ -44,6 +44,12 @@ juce::PopupMenu MainComponent::getMenuForIndex (int topLevelIndex, const juce::S
             menu.addItem (981, "Cancel " + job);
             menu.addSeparator();
         }
+        // QC and Detect Songs read every take: minutes on a slow drive.
+        if (const auto scan = analysisJobs.runningJob(); scan.isNotEmpty())
+        {
+            menu.addItem (982, "Cancel " + scan);
+            menu.addSeparator();
+        }
         menu.addItem (5, "New Session...",         sessionEditable);
         // Opening another session mid-take re-pins the active dir + applies the
         // new session's mixer/routing onto the strips being recorded, then STOP
@@ -406,6 +412,7 @@ void MainComponent::refreshMenuStateIfChanged()
         << '|' << (int) (useCaptureDaemon && captureSupervisor.isDaemonRecording())
         << '|' << (int) engine.isTakeOnDisk()
         << '|' << sessionJobs.runningJob()
+        << '|' << analysisJobs.runningJob()
         // Ticks and items macOS keeps from the last build of the menu.
         << '|' << (int) engine.isAutoArmOnInputDetect()
         << '|' << (int) zeroCrossSnap
@@ -429,7 +436,7 @@ void MainComponent::menuItemSelected (int id, int /*topLevelIndex*/)
         const bool safeDuringMetadata = pendingMetadataSaves != 0
             && ((id == 2 && ! captureMetadataPending) || id == 334 || id == 335 || id == 303);
         const bool stopsSongExport = id == 967 && songExportRunning;
-        if (! safeDuringMetadata && ! stopsSongExport && id != 981)
+        if (! safeDuringMetadata && ! stopsSongExport && id != 981 && id != 982)
         { showStatus ("Wait for the session operation to finish"); return; }
     }
     juce::Logger::writeToLog ("[ZF] menuItemSelected id=" + juce::String (id));
@@ -477,6 +484,13 @@ void MainComponent::registerMenuCommands()
         if (job.isEmpty()) return;
         sessionJobs.cancel();
         showStatus ("Cancelling " + job + "...");
+    });
+    m.add (982, [this]
+    {
+        const auto scan = analysisJobs.runningJob();
+        if (scan.isEmpty()) return;
+        analysisJobs.cancel();
+        showStatus ("Cancelling " + scan + "...");
     });
     m.add (70,  [this] { promptSaveSessionTemplate(); });
     m.add (71,  [this] { printSetlist(); });

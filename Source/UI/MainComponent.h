@@ -1002,6 +1002,8 @@ public:
     static inline std::shared_ptr<const std::function<int (const juce::File&)>> smartQueryForTests;
     // Tests: the volume a folder is on, in statfs's place. Empty in the app.
     static inline std::shared_ptr<const std::function<juce::uint64 (const juce::File&)>> smartVolumeForTests;
+    // Tests: runs on the QC or song-scan worker before each take or strip it reads.
+    static inline std::shared_ptr<const std::function<void()>> analysisStepForTests;
 private:
     // The idle record-time figure is worked out again every 4.8 s between
     // takes, once its drives have answered on a thread of their own

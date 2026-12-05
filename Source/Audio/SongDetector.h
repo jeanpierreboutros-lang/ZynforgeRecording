@@ -132,14 +132,18 @@ namespace zynforge::songs
     // Every voice's envelope on the timeline. Each file is read once however
     // many clips use it. Empty when cancelled or when a take could not be read.
     // `unreadable` names the first take that could not be read, and its strip.
+    // `progress` hears (voices done, voices in all) before each voice is read.
     inline std::vector<std::vector<char>> scanVoices (const std::vector<Voice>& voices, const Params& params,
                                                       double& srOut, const std::atomic<bool>* cancel = nullptr,
-                                                      bool* readFailed = nullptr, juce::String* unreadable = nullptr)
+                                                      bool* readFailed = nullptr, juce::String* unreadable = nullptr,
+                                                      const std::function<void (int, int)>& progress = {})
     {
         std::vector<std::vector<char>> tracks;
         std::map<juce::String, std::vector<char>> perFile;
-        for (const auto& voice : voices)
+        for (size_t index = 0; index < voices.size(); ++index)
         {
+            const auto& voice = voices[index];
+            if (progress != nullptr) progress ((int) index, (int) voices.size());
             const auto flagsFor = [&] (const Clip& clip) -> const std::vector<char>*
             {
                 const auto file = clip.audioFile != juce::File() ? clip.audioFile : voice.ownFile;
