@@ -80,7 +80,9 @@ namespace zynforge
                         page.setReadOnlyWhileRecording (true);
                         bool selfClicks = true, childClicks = true;
                         viewport->getViewedComponent()->getInterceptsMouseClicks (selfClicks, childClicks);
-                        expect (! selfClicks && ! childClicks, "Rows must reject edits during capture");
+                        // Each row passes its lane through and keeps only the
+                        // strip controls the MIXER keeps live (TrackRow::hitTest).
+                        expect (! selfClicks, "Rows must reject edits during capture");
                         expect (page.isEnabled() && horizontalIn->isEnabled() && verticalIn->isEnabled());
                         expect (horizontalIn->getWidth() >= 44 && verticalIn->getWidth() >= 44);
                         horizontalIn->onClick();

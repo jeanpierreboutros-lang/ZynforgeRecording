@@ -454,30 +454,39 @@ namespace zynforge
             }
 
             // ── 4757: menu items resolve each group peer's OWN clip ──────────
+            // Since 2026-12-05 a peer follows only on a clip that lines up with
+            // the source (the same span); under any other clip it is left alone.
             beginTest ("Clip menu delete and lock act on each group peer's own clip");
             {
                 Session s (2, { 48000, 48000 });
                 s.engine.setTrackEditGroup (0, 0);
                 s.engine.setTrackEditGroup (1, 0);
-                // A = [0,24k)[24k,48k); B = [0,6k)[6k,12k)[12k,48k).
+                // A = [0,24k)[24k,48k); B = [0,6k)[6k,24k)[24k,48k).
                 expect (s.engine.splitTrackAtSample (0, 24000));
                 expect (s.engine.splitTrackAtSample (1, 6000));
-                expect (s.engine.splitTrackAtSample (1, 12000));
+                expect (s.engine.splitTrackAtSample (1, 24000));
                 expectEquals ((int) s.clips (0).size(), 2, "setup A");
                 expectEquals ((int) s.clips (1).size(), 3, "setup B");
                 EditPage::TrackRow row (0, false, s.engine, s.formats, s.cache);
                 sizeRow (row);
 
-                // Lock A's first clip [0,24k): B's clip under it (midpoint 12k) is #2.
-                row.applyClipMenuChoice (0, 401);
-                expect (s.clips (0)[0].locked);
-                expect (! s.clips (1)[0].locked, "Lock hit B's clip #0 by raw index");
-                expect (s.clips (1)[2].locked, "Lock missed the peer clip under the source");
+                // Lock A's second clip [24k,48k): B's twin is #2.
+                row.applyClipMenuChoice (1, 401);
+                expect (s.clips (0)[1].locked);
+                expect (! s.clips (1)[1].locked, "Lock hit B's clip #1 by raw index");
+                expect (s.clips (1)[2].locked, "Lock missed the peer clip that lines up");
                 for (int t : { 0, 1 })
                     for (int i = 0; i < (int) s.clips (t).size(); ++i)
                         s.engine.setClipLocked (t, i, false);
 
-                // Delete A's second clip [24k,48k): B must lose #2 [12k,48k), not #1.
+                // Lock A's first clip [0,24k): nothing of B's lines up with it.
+                row.applyClipMenuChoice (0, 401);
+                expect (s.clips (0)[0].locked);
+                for (const auto& c : s.clips (1))
+                    expect (! c.locked, "Lock reached a peer clip that does not line up");
+                s.engine.setClipLocked (0, 0, false);
+
+                // Delete A's second clip [24k,48k): B must lose #2, not #1.
                 row.applyClipMenuChoice (1, 411);
                 expectEquals ((int) s.clips (0).size(), 1);
                 expectEquals ((int) s.clips (1).size(), 2);
@@ -563,7 +572,12 @@ namespace zynforge
                 pumpUntil ([] { return false; }, 250);   // ~6 page-timer ticks
                 bool clicks = true, childClicks = true;
                 if (list != nullptr) list->getInterceptsMouseClicks (clicks, childClicks);
-                expect (! clicks && ! childClicks, "the page timer unlocked rows the host had locked");
+                // The rows are still asked (2026-12-05): each passes its lane
+                // through and keeps only its strip controls live.
+                expect (! clicks, "the page timer unlocked rows the host had locked");
+                for (auto* row : rowsOf (page))
+                    expect (! row->hitTest (row->getHeaderWidth() + 40, row->getHeight() / 2),
+                            "the page timer unlocked a lane the host had locked");
                 page.setReadOnlyWhileRecording (false);
                 if (list != nullptr) list->getInterceptsMouseClicks (clicks, childClicks);
                 expect (clicks && childClicks, "the host's unlock must take effect");

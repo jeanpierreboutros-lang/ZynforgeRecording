@@ -491,14 +491,19 @@ public:
             expectEquals (e.clipsFor (1)[0].fileLengthSamples, (juce::int64) 3800);
             juce::AudioBuffer<float> out; expect (e.renderTrackArrangement (1, out, 4800));
         }
+        // The peer here is a stereo R that drifted: it keeps its parallel index
+        // (both lists one clip long), so it still bounds the drag. Since
+        // 2026-12-05 an edit-group member whose clip does not line up with the
+        // dragged one is left alone instead (Fixes 2026-12-05 edit, EDIT-03).
         beginTest ("Group drag at timeline zero preserves relative alignment");
         {
             Folder f; expect (write (f.track(), 48000)); expect (write (f.track (2), 48000));
             AudioEngine e; setup (e); e.loadSession (f.dir);
-            for (int i = 0; i < 2; ++i) { e.clipsFor (i)[0].fileLengthSamples = 8000; e.setTrackEditGroup (i, 0); }
+            e.setTrackStereo (0, true);
+            for (int i = 0; i < 2; ++i) e.clipsFor (i)[0].fileLengthSamples = 8000;
             e.clipsFor (0)[0].timelineStartSamples = 1000; e.setSnapMode (AudioEngine::SnapMode::Off);
             juce::AudioFormatManager fm; fm.registerBasicFormats(); juce::AudioThumbnailCache cache (8);
-            EditPage::TrackRow row (0, false, e, fm, cache); row.setSize (row.getHeaderWidth() + 1008, 100);
+            EditPage::TrackRow row (0, true, e, fm, cache); row.setSize (row.getHeaderWidth() + 1008, 100);
             row.draggingClipIdx = 0; row.draggingClipMode = EditPage::TrackRow::ClipDrag::Move; row.dragStartX = row.getHeaderWidth() + 204;
             const juce::Point<float> down ((float) row.dragStartX, 50);
             juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(), down.translated (-100, 0),

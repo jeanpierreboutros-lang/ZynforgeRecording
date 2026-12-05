@@ -7,6 +7,7 @@
 // right while the pair played out of time.
 
 #include "../Audio/AudioEngine.h"
+#include "../Audio/DisplayText.h"
 #include "EditTimeline.h"
 
 #include <algorithm>
@@ -65,37 +66,83 @@ namespace zynforge::clipedit
         return areStereoPartners (engine, track - 1, track) ? 2 : 0;
     }
 
-    // Peer's own clip for clip clipIdx of `track`; -1 when it has nothing there.
+    // The strip a track belongs to, by its first track.
+    inline int stripOf (AudioEngine& engine, int track)
+    {
+        return track > 0 && areStereoPartners (engine, track - 1, track) ? track - 1 : track;
+    }
+
+    // Peer's own clip for clip clipIdx of `track`; -1 when nothing of its own
+    // lines up with it (linedUpClipIndex).
     inline int peerClipIndex (AudioEngine& engine, int track, int clipIdx, int peer)
     {
         if (peer == track) return clipIdx;
         const auto* source = engine.tryClipsFor (track);
         const auto* target = engine.tryClipsFor (peer);
         if (source == nullptr || target == nullptr) return -1;
-        return matchingClipIndex (*source, clipIdx, *target, areStereoPartners (engine, track, peer));
+        return linedUpClipIndex (*source, clipIdx, *target, areStereoPartners (engine, track, peer));
     }
 
-    inline std::vector<ClipRef> peerClips (AudioEngine& engine, int track, int clipIdx)
+    // True when some clip of `track` plays inside [start, end).
+    inline bool hasAudioIn (AudioEngine& engine, int track, juce::int64 start, juce::int64 end)
     {
-        std::vector<ClipRef> clips;
+        if (const auto* list = engine.tryClipsFor (track))
+            for (const auto& c : *list)
+                if (c.timelineStartSamples < end && c.timelineStartSamples + c.fileLengthSamples > start)
+                    return true;
+        return false;
+    }
+
+    // Every peer's own clip for clip clipIdx of `track`, as (track, index).
+    // An edit-group member follows only on a clip that lines up; one with
+    // other audio under the clip is left alone, whole strip (a pair never
+    // half follows), and its strip goes into `skipped` for the status line.
+    // The strip that was clicked always keeps its own clip.
+    inline std::vector<ClipRef> peerClips (AudioEngine& engine, int track, int clipIdx,
+                                           std::set<int>* skipped = nullptr)
+    {
+        const auto* source = engine.tryClipsFor (track);
+        if (source == nullptr || clipIdx < 0 || clipIdx >= (int) source->size()) return {};
+        const auto start = (*source)[(size_t) clipIdx].timelineStartSamples;
+        const auto end = start + (*source)[(size_t) clipIdx].fileLengthSamples;
+
+        std::vector<ClipRef> found;
+        std::set<int> apart;
         for (int peer : peerTracks (engine, track))
             if (const int i = peerClipIndex (engine, track, clipIdx, peer); i >= 0)
-                clips.emplace_back (peer, i);
+                found.emplace_back (peer, i);
+            else if (hasAudioIn (engine, peer, start, end))
+                apart.insert (stripOf (engine, peer));
+
+        std::vector<ClipRef> clips;
+        for (const auto& ref : found)
+            if (ref.first == track || apart.count (stripOf (engine, ref.first)) == 0)
+                clips.push_back (ref);
+        if (skipped != nullptr) skipped->insert (apart.begin(), apart.end());
         return clips;
+    }
+
+    // What the status line adds when an edit left grouped strips alone.
+    inline juce::String skippedNote (int strips)
+    {
+        if (strips <= 0) return {};
+        return counted (strips, "grouped strip") + " skipped -- "
+             + (strips == 1 ? "its clips don't" : "their clips don't") + " line up with this one";
     }
 
     // A selection grown to everything it must act on. Resolve this BEFORE
     // mutating anything: a delete or duplicate shifts the indices it reads.
     // A clip already reached as a peer adds no peers of its own: with group
     // members split differently, one more hop lands on a clip nobody chose.
+    // `skipped`: the strips peerClips left alone on the way.
     inline std::vector<ClipRef> closure (AudioEngine& engine, const std::set<ClipRef>& selection,
-                                         ClipRef primary)
+                                         ClipRef primary, std::set<int>* skipped = nullptr)
     {
         std::set<ClipRef> all;
         const auto reach = [&] (const ClipRef& clip)
         {
             if (all.count (clip) > 0) return;
-            for (const auto& ref : peerClips (engine, clip.first, clip.second))
+            for (const auto& ref : peerClips (engine, clip.first, clip.second, skipped))
                 all.insert (ref);
         };
         if (selection.count (primary) > 0) reach (primary);
@@ -153,6 +200,20 @@ namespace zynforge::clipedit
         }
         if (found.empty()) return std::nullopt;
         return found;
+    }
+
+    // A locked clip with audio inside [start, end) on any of `tracks`: what
+    // makes prepareConsolidate refuse, said as such.
+    inline bool anyLockedIn (AudioEngine& engine, const std::vector<int>& tracks,
+                             juce::int64 start, juce::int64 end)
+    {
+        for (int track : tracks)
+            if (const auto* list = engine.tryClipsFor (track))
+                for (const auto& c : *list)
+                    if (c.locked && c.timelineStartSamples < end
+                        && c.timelineStartSamples + c.fileLengthSamples > start)
+                        return true;
+        return false;
     }
 
     // Refusing the whole command is what keeps a group together: skipping one

@@ -631,11 +631,13 @@ namespace zynforge
                 expectEquals (s.page().getSelectedClipTrack(), 0, "the primary named a clip no longer selected");
             }
 
+            // A stereo R that drifted keeps its parallel index (lists the same
+            // length), so it still bounds the nudge. Since 2026-12-05 an edit-
+            // group member whose clip does not line up is left alone instead.
             beginTest ("Nudge moves a stereo clip and its peers by one delta");
             {
                 Show s (2, { 48000, 48000 });
-                s.engine.setTrackEditGroup (0, 0);
-                s.engine.setTrackEditGroup (1, 0);
+                s.engine.setTrackStereo (0, true);
                 s.splitBoth (0, 1, 24000);
                 expect (s.engine.editClip (0, 0, AudioEngine::ClipEdit::Move, 1000));
                 const auto moved = spans (s.clips (0));
@@ -1007,7 +1009,8 @@ namespace zynforge
                     expect (s.engine.setClipLocked (0, 0, true));
                     rows[0]->applyClipMenuChoice (0, 413);
                     expect (pumpUntil ([&] { return ! s.main.sessionIoBusy.load(); }, 5000), "the job never released");
-                    expect (s.main.statusLabel.getText().containsIgnoreCase ("failed"),
+                    // Since 2026-12-05 a lock is named as the reason, not a failure.
+                    expect (s.main.statusLabel.getText().containsIgnoreCase ("locked"),
                             "it failed with no word: " + s.main.statusLabel.getText());
                 }
             }

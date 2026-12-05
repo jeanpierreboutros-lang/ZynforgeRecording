@@ -55,6 +55,7 @@ namespace zynforge { class Fix20261205SessionTests; }
 namespace zynforge { class Fix20261124EditTests; }
 namespace zynforge { class Fix20261205NetTests; }
 namespace zynforge { class Fix20261205EngineTests; }
+namespace zynforge { class Fix20261205EditTests; }
 
 class MainComponent final : public juce::Component,
                             public juce::KeyListener,
@@ -526,6 +527,7 @@ private:
     std::function<void (std::function<void()>)> confirmForTests;
     friend class zynforge::Fix20261124EditTests;
     friend class zynforge::Fix20261205EngineTests;
+    friend class zynforge::Fix20261205EditTests;
 
     // Confirmation gate for deleting the selected channel(s) from the EDIT
     // view (right-click ▸ Delete Channel, or Delete on a selected channel).

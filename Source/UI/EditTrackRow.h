@@ -20,6 +20,7 @@
 #include "../Theme/DialogChrome.h"
 #include "LedMeter.h"
 #include "LeftClickOnly.h"
+#include "PatchPage.h"
 #include "StripColourPicker.h"
 #include "RenameLabel.h"
 
@@ -287,6 +288,14 @@ namespace zynforge
             // same button does on the MIXER strip.
             armButton .onClick = [this]
             {
+                // Arms are frozen with the take; these buttons stay live during
+                // it (hitTest), so say why this one did not change.
+                if (engine.isRecording())
+                {
+                    armButton.setToggleState (engine.getRecorder().getTrack (index).armed.load(), juce::dontSendNotification);
+                    sayStatus ("Stop recording before changing record arms");
+                    return;
+                }
                 for (int t : editGroupPeers())
                     engine.setTrackArmed (t, armButton.getToggleState());
                 armButton.setToggleState (engine.getRecorder().getTrack (index).armed.load(), juce::dontSendNotification);
@@ -334,9 +343,23 @@ namespace zynforge
                 const int id = combo.getSelectedId();
                 engine.setStripLinkedRouting (index, stereo, (id <= 1) ? -1 : id - 2, numChannels);
             };
-            inputCombo.onChange  = [this, patchFrom] { patchFrom (inputCombo, engine.getCurrentDeviceInputCount()); };
-            outputCombo.onChange = [this, patchFrom]
+            // The engine refuses a patch change while a take records or saves:
+            // say so in the MIXER's words, and show the patch again.
+            const auto patchLocked = [this]
             {
+                if (! engine.isRecording() && ! engine.isCaptureFinalizing()) return false;
+                sayStatus (PatchPage::lockedForTake());
+                refreshRoutingSelection();
+                return true;
+            };
+            inputCombo.onChange  = [this, patchFrom, patchLocked]
+            {
+                if (patchLocked()) return;
+                patchFrom (inputCombo, engine.getCurrentDeviceInputCount());
+            };
+            outputCombo.onChange = [this, patchFrom, patchLocked]
+            {
+                if (patchLocked()) return;
                 if (outputCombo.getSelectedId() <= 1) engine.sendStripToMaster (index, stereo);
                 else                                  patchFrom (outputCombo, engine.getCurrentDeviceOutputCount());
             };
@@ -658,7 +681,9 @@ namespace zynforge
         {
             if (! stereo) return {};
             const auto* list = engine.tryClipsFor (index + 1);
-            const int i = clipedit::peerClipIndex (engine, index, clipIdx, index + 1);
+            const auto* left = engine.tryClipsFor (index);
+            // A drifted R still draws what plays under L's clip, by overlap.
+            const int i = list != nullptr && left != nullptr ? matchingClipIndex (*left, clipIdx, *list, true) : -1;
             if (list == nullptr || i < 0 || i >= (int) list->size()) return {};
             return laneWaveFor ((*list)[(size_t) i], true);
         }
@@ -774,6 +799,27 @@ namespace zynforge
             if (currentFileL.existsAsFile()) applyThumbSource (thumbnailL, currentFileL, true);
             if (currentFileR.existsAsFile() && ! stereoOneFile) applyThumbSource (thumbnailR, currentFileR, true);
             for (auto& own : ownThumbs) applyThumbSource (*own.thumb, own.file, true);
+            repaint();
+        }
+
+        // The take files this row draws.
+        std::vector<juce::File> waveformFiles() const { return { currentFileL, currentFileR }; }
+
+        // A take rewrote these files at the same paths (a punch splices into
+        // the take in place). A clip on this row that plays one of them (a
+        // paste from that strip) has its own thumbnail of it, whose peaks stay
+        // in memory: re-read it, or the lane drew the audio from before.
+        void reloadOwnThumbnailsOf (const std::vector<juce::File>& rewritten)
+        {
+            bool reloaded = false;
+            for (auto& own : ownThumbs)
+                if (std::find (rewritten.begin(), rewritten.end(), own.file) != rewritten.end())
+                {
+                    applyThumbSource (*own.thumb, own.file, true);
+                    reloaded = true;
+                }
+            if (! reloaded) return;
+            overviewCache.clear();
             repaint();
         }
 
@@ -2125,6 +2171,26 @@ namespace zynforge
             return notionalEmptyLaneSamples (sr);
         }
 
+        // While the timeline is locked (a take, its finalization, a metadata
+        // save) the row takes no clicks of its own: its lane and header
+        // gestures edit, and they pass through to the viewport, so scrolling
+        // still works. The strip controls the MIXER keeps live during a take
+        // stay live here too: R (which says why it can't change), I, M, S, the
+        // routing boxes (which say the patch is locked) and the meter's clip
+        // clear. Making the whole row list click-through turned them into
+        // silent dead buttons.
+        bool hitTest (int x, int y) override
+        {
+            if (auto* page = findParentComponentOfClass<EditPage>(); page != nullptr && page->isTimelineReadOnly())
+            {
+                for (auto* control : std::initializer_list<juce::Component*> { &armButton, &monButton, &muteButton,
+                                                                                &soloButton, &inputCombo, &outputCombo, &meter })
+                    if (control->isVisible() && control->getBounds().contains (x, y)) return true;
+                return false;
+            }
+            return juce::Component::hitTest (x, y);
+        }
+
         void mouseDown (const juce::MouseEvent& e) override
         {
             pastClickSlop = false;   // every press starts as a click
@@ -2449,7 +2515,8 @@ namespace zynforge
                                     {
                                         // A locked peer refuses the reset whole,
                                         // as the gain menu and a ride do.
-                                        const auto targets = peerClipTargets (i);
+                                        std::set<int> skipped;
+                                        const auto targets = peerClipTargets (i, &skipped);
                                         if (clipedit::anyLocked (engine, targets))
                                         {
                                             sayStatus ("A peer of this clip is locked -- unlock it first");
@@ -2460,7 +2527,8 @@ namespace zynforge
                                         for (auto [peer, pi] : targets)
                                             engine.setClipGainDb (peer, pi, 0.0f);
                                         if (page != nullptr) page->commitClipEdit ("Reset clip gain");
-                                        repaint();
+                                        if (! skipped.empty()) sayStatus (clipedit::skippedNote ((int) skipped.size()));
+                                        repaintEdited();
                                         return;
                                     }
                                     draggingClipIdx     = i;
@@ -2571,28 +2639,56 @@ namespace zynforge
         // Every edit-group peer takes its own overlap; a locked clip, or a clip
         // whose other fade leaves no room, refuses the crossfade whole, so a
         // group never drifts apart.
+        // A peer takes it only where its own two clips are a crossfade too
+        // (one of its timelineCrossfades): two lookups that landed on one long
+        // clip made the overlap that whole clip, a fade-out to silence across
+        // it. Any other peer with audio there is left alone, whole strip, and
+        // the status line counts it.
         void applyCrossfade()
         {
             const auto* clips = engine.tryClipsFor (index);
             if (clips == nullptr || draggingXfadeAIdx >= (int) clips->size()
                 || draggingXfadeBIdx < 0 || draggingXfadeBIdx >= (int) clips->size())
                 return;
+            const auto& srcA = (*clips)[(size_t) draggingXfadeAIdx];
+            const auto& srcB = (*clips)[(size_t) draggingXfadeBIdx];
+            const auto spanStart = juce::jmin (srcA.timelineStartSamples, srcB.timelineStartSamples);
+            const auto spanEnd = juce::jmax (srcA.timelineStartSamples + srcA.fileLengthSamples,
+                                             srcB.timelineStartSamples + srcB.fileLengthSamples);
             struct Pair { int track, a, b; juce::int64 overlap; };
             std::vector<Pair> pairs;
-            std::vector<std::pair<int, int>> all;
+            std::set<int> skipped;
             for (int peer : editGroupPeers())
             {
                 const int pa = peerClipIndex (peer, draggingXfadeAIdx);
                 const int pb = peerClipIndex (peer, draggingXfadeBIdx);
                 const auto* a = clipOn (peer, pa);
                 const auto* b = clipOn (peer, pb);
-                if (a == nullptr || b == nullptr) continue;
-                all.emplace_back (peer, pa);
-                all.emplace_back (peer, pb);
-                const auto overlap = a->timelineStartSamples + a->fileLengthSamples - b->timelineStartSamples;
-                if (overlap > 0) pairs.push_back ({ peer, pa, pb, overlap });
+                bool crossfade = false;
+                if (a != nullptr && b != nullptr && pa != pb)
+                    if (const auto* list = engine.tryClipsFor (peer))
+                    {
+                        const auto xfades = timelineCrossfades (*list);
+                        crossfade = std::find (xfades.begin(), xfades.end(), std::make_pair (pa, pb)) != xfades.end();
+                    }
+                if (! crossfade)
+                {
+                    if (clipedit::hasAudioIn (engine, peer, spanStart, spanEnd))
+                        skipped.insert (clipedit::stripOf (engine, peer));
+                    continue;
+                }
+                pairs.push_back ({ peer, pa, pb, a->timelineStartSamples + a->fileLengthSamples - b->timelineStartSamples });
             }
+            pairs.erase (std::remove_if (pairs.begin(), pairs.end(), [&] (const Pair& p)
+                         { return p.track != index && skipped.count (clipedit::stripOf (engine, p.track)) > 0; }),
+                         pairs.end());
             if (pairs.empty()) return;
+            std::vector<std::pair<int, int>> all;
+            for (const auto& p : pairs)
+            {
+                all.emplace_back (p.track, p.a);
+                all.emplace_back (p.track, p.b);
+            }
             if (clipedit::anyLocked (engine, all))
             {
                 refuseDrag ("A peer of this crossfade is locked -- unlock it first");
@@ -2627,7 +2723,8 @@ namespace zynforge
                 }
             }
             xfadeApplied = true;
-            repaint();
+            if (! skipped.empty()) sayStatus (clipedit::skippedNote ((int) skipped.size()));
+            repaintEdited();
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
@@ -2745,7 +2842,9 @@ namespace zynforge
             {
                 if (dragPeers.empty())
                 {
-                    dragPeers = peerClipTargets (draggingClipIdx);
+                    std::set<int> skipped;
+                    dragPeers = peerClipTargets (draggingClipIdx, &skipped);
+                    if (! skipped.empty()) sayStatus (clipedit::skippedNote ((int) skipped.size()));
                     // A fade or gain change that skips a locked peer leaves the
                     // group apart: refuse it whole, as the menu and a trim or
                     // move do (constrainClipEditDelta).
@@ -2781,7 +2880,7 @@ namespace zynforge
                             dragStartGainDb + (float) (dragStartGainY - e.y) * 0.15f);
                         for (auto [peer, pi] : dragPeers)
                             engine.setClipGainDb (peer, pi, dB);
-                        repaint();
+                        repaintEdited();
                     }
                     return;
                 }
@@ -2824,7 +2923,7 @@ namespace zynforge
                                     engine.setClipFades (peer, pi, pc->fadeInSamples,
                                                          juce::jmin (newOut, pc->fileLengthSamples - pc->fadeInSamples));
                         }
-                        repaint();
+                        repaintEdited();
                         return;
                     }
 
@@ -2865,7 +2964,7 @@ namespace zynforge
                                                  sourceLengthOf (k));
                             lastDragSamples += stepSamples;
                         }
-                        repaint();
+                        repaintEdited();
                     }
                 }
                 return;
@@ -3051,6 +3150,14 @@ namespace zynforge
         float        getLiveEnvelopePeakForTests (juce::int64 firstBin, juce::int64 endBin) const
         { return recPeakL.maxPeakInBinRange (firstBin, endBin); }
         int          getOwnThumbnailCountForTests() const noexcept { return (int) ownThumbs.size(); }
+        // The length this row's own thumbnail of `file` (a clip from another
+        // file) has loaded; -1 when the row has none.
+        double       getOwnThumbnailSecondsForTests (const juce::File& file) const
+        {
+            for (const auto& own : ownThumbs)
+                if (own.file == file) return own.thumb->getTotalLength();
+            return -1.0;
+        }
         double       getWaveformSecondsForTests() const { return thumbnailL.getTotalLength(); }
         float        getWaveformPeakForTests() const { return thumbnailL.getApproximatePeak(); }
         juce::int64  getRightThumbnailHashForTests() const { return thumbnailR.getHashCode(); }
@@ -3075,8 +3182,9 @@ namespace zynforge
         // R half and each EDIT-group member -- as (track, clipIndex). Resolve
         // BEFORE mutating anything: a delete / duplicate on one track shifts
         // the source clip a later peerClipIndex() lookup would read.
-        std::vector<std::pair<int, int>> peerClipTargets (int srcIdx) const
-        { return clipedit::peerClips (engine, index, srcIdx); }
+        // `skipped`: the grouped strips left alone, their clips not lining up.
+        std::vector<std::pair<int, int>> peerClipTargets (int srcIdx, std::set<int>* skipped = nullptr) const
+        { return clipedit::peerClips (engine, index, srcIdx, skipped); }
 
         // True once the background thumbnail scan has finished for this row's
         // file(s) (an empty/no-source thumbnail counts as loaded). Lets the
@@ -3117,7 +3225,12 @@ namespace zynforge
             // Every item applies to each edit peer's OWN clip (the stereo R
             // half + EDIT-group members), never the raw clipIdx: a peer with a
             // different arrangement holds another region at that index.
-            const auto targets = peerClipTargets (clipIdx);
+            std::set<int> skipped;
+            const auto targets = peerClipTargets (clipIdx, &skipped);
+            // A group member whose clips don't line up is left alone. Said
+            // first, so a refusal or a shortened fade below has the last word.
+            // Consolidate renders the range on every member, so it skips none.
+            if (! skipped.empty() && chosen != 413) sayStatus (clipedit::skippedNote ((int) skipped.size()));
 
             // Route every clip-mutating menu action through the EDIT
             // page's clip-undo bridge so it joins Cmd+Z, consistent
@@ -3214,7 +3327,7 @@ namespace zynforge
                         for (auto [p, pi] : *clips)
                             rowSafe->engine.setClipName (p, pi, nm);
                         if (page != nullptr) page->commitClipEdit ("Rename clip");
-                        rowSafe->repaint();
+                        rowSafe->repaintEdited();
                     }));
                     return;
                 }
@@ -3264,7 +3377,7 @@ namespace zynforge
                         for (auto [p, pi] : *clips)
                             rowSafe->engine.setClipGainDb (p, pi, dB);
                         if (page != nullptr) page->commitClipEdit ("Clip gain");
-                        rowSafe->repaint();
+                        rowSafe->repaintEdited();
                     }));
                     return;
                 }
@@ -3584,6 +3697,24 @@ namespace zynforge
             if (page != nullptr) page->beginClipEdit();
             op();
             if (page != nullptr) page->commitClipEdit (label);
+            repaintEdited();
+        }
+
+        // Redraw after a clip edit: every lane when it reached another strip's
+        // row (an edit-group member). Each row paints only its own clips, and
+        // while the transport is stopped nothing else repaints a lane, so the
+        // members' rows kept drawing their clips as they were.
+        void repaintEdited()
+        {
+            const auto peers = editGroupPeers();
+            const bool otherRows = std::any_of (peers.begin(), peers.end(), [this] (int t)
+                                                { return t != index && ! (stereo && t == index + 1); });
+            if (otherRows)
+                if (auto* page = findParentComponentOfClass<EditPage>())
+                {
+                    page->repaintLanes();
+                    return;
+                }
             repaint();
         }
 

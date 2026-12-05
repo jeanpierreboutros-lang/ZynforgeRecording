@@ -161,15 +161,18 @@ namespace zynforge
         return best;
     }
 
-    // The clip on `dst` that is the same edit as clip srcIdx of `src`. The
-    // exact span decides first, counting identical stacked spans in order, so
-    // a short clip pasted inside a long one or a clip dragged over its
-    // neighbour still finds its own twin: a midpoint alone lands on whichever
-    // overlapping clip it falls in. A stereo partner that has drifted out of
-    // step (a session edited by an older build) keeps its parallel index while
-    // the two lists are the same length. Anything else matches by overlap.
-    inline int matchingClipIndex (const std::vector<Clip>& src, int srcIdx,
-                                  const std::vector<Clip>& dst, bool stereoPartner) noexcept
+    // The clip on `dst` that is the same edit as clip srcIdx of `src`, or -1
+    // when none lines up with it. The exact span decides first, counting
+    // identical stacked spans in order, so a short clip pasted inside a long
+    // one or a clip dragged over its neighbour still finds its own twin: a
+    // midpoint alone lands on whichever overlapping clip it falls in. A stereo
+    // partner that has drifted out of step (a session edited by an older
+    // build) keeps its parallel index while the two lists are the same length.
+    // Nothing else lines up. Every clip EDIT goes by this: taking the clip
+    // under the midpoint moved, trimmed, faded or deleted an edit-group
+    // member's whole long clip for a 2 s clip on another member.
+    inline int linedUpClipIndex (const std::vector<Clip>& src, int srcIdx,
+                                 const std::vector<Clip>& dst, bool stereoPartner) noexcept
     {
         if (srcIdx < 0 || srcIdx >= (int) src.size()) return -1;
         const auto& source = src[(size_t) srcIdx];
@@ -192,6 +195,18 @@ namespace zynforge
         if (firstSameSpan >= 0) return firstSameSpan;
 
         if (stereoPartner && dst.size() == src.size()) return srcIdx;
+        return -1;
+    }
+
+    // linedUpClipIndex, else the clip under the source's midpoint sharing the
+    // most of its span. Only for DRAWING a drifted R lane under L's clip
+    // (rightLaneWaveFor): no edit lands on a clip by overlap.
+    inline int matchingClipIndex (const std::vector<Clip>& src, int srcIdx,
+                                  const std::vector<Clip>& dst, bool stereoPartner) noexcept
+    {
+        if (const int i = linedUpClipIndex (src, srcIdx, dst, stereoPartner); i >= 0) return i;
+        if (srcIdx < 0 || srcIdx >= (int) src.size()) return -1;
+        const auto& source = src[(size_t) srcIdx];
         return clipIndexAtMidpoint (dst, source.timelineStartSamples, source.fileLengthSamples);
     }
 
