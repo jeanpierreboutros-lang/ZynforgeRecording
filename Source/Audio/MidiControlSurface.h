@@ -35,6 +35,7 @@ namespace zynforge
         friend class NetworkFixTests;
         friend class NetworkStateTests;
         friend class NetFix20261116Tests;
+        friend class Fix20261205NetTests;
         void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
         void timerCallback() override;   // push fader / name / LED state to the surface
         void send (const juce::MidiMessage&);

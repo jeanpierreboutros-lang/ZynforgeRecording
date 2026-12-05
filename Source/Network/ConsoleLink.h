@@ -204,6 +204,7 @@ namespace zynforge
         friend class NetworkStateTests;
         friend class NetFix20261116Tests;
         friend class Fix20261122NetworkTests;
+        friend class Fix20261205NetTests;
         void handleMessage (const ConsoleMessage&);
         // ONE repeating heartbeat; it runs while the link is up.
         //
