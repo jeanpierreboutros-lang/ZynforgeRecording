@@ -450,7 +450,13 @@ namespace zynforge::capture
             });
             if (! keep) break;
         }
-        connected.store (false);
+        // Under the reply lock: a request between its look at the link and
+        // its wait would miss a wake-up sent outside it, and sleep to its
+        // deadline (10 minutes for a STOP) on a link that is gone (HELP-02).
+        {
+            const std::lock_guard<std::mutex> g (replyLock);
+            connected.store (false);
+        }
         replyCv.notify_all();      // unblock any request() waiting on a dead link
     }
 
@@ -469,8 +475,12 @@ namespace zynforge::capture
         g.try_lock_until (deadline);
         if (! g.owns_lock() || ! connected.load() || socket == nullptr) return false;
         if (writeAll (*socket, line, deadline)) return true;
-        // A partial JSON frame cannot be reused for the next request.
-        connected.store (false);
+        // A partial JSON frame cannot be reused for the next request. The link
+        // goes down under the reply lock, as in readLoop (HELP-02).
+        {
+            const std::lock_guard<std::mutex> reply (replyLock);
+            connected.store (false);
+        }
         socket->close();
         replyCv.notify_all();
         return false;

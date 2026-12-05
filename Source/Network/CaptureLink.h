@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-namespace zynforge { struct ConcurrencyAuditAccess; }
+namespace zynforge { struct ConcurrencyAuditAccess; class Fix20261205EngineTests; }
 
 namespace zynforge::capture
 {
@@ -135,6 +135,7 @@ namespace zynforge::capture
         bool writeLine (const juce::var&, std::chrono::steady_clock::time_point deadline);
 
         friend struct zynforge::ConcurrencyAuditAccess;
+        friend class zynforge::Fix20261205EngineTests;
 
         std::unique_ptr<juce::StreamingSocket> socket;
         std::timed_mutex  writeLock;
