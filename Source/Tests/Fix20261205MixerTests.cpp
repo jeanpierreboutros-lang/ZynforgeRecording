@@ -29,10 +29,12 @@ namespace zynforge
                 .getChildFile ("zf-mix1205-" + tag + "-" + juce::Uuid().toString());
         }
 
-        void recordBaseTake (const juce::File& dir, int tracks, int blocks)
+        // stereoFirst: tracks 1-2 are one stereo take (one two-channel file).
+        void recordBaseTake (const juce::File& dir, int tracks, int blocks, bool stereoFirst = false)
         {
             MultitrackRecorder rec;
             rec.prepare (kRate, kBlock, tracks);
+            if (stereoFirst) rec.getTrack (0).isStereo.store (true);
             std::vector<std::vector<float>> audio;
             std::vector<const float*> inputs;
             for (int t = 0; t < tracks; ++t)
@@ -183,10 +185,10 @@ namespace zynforge
             MainComponent& main;
             juce::File session;
 
-            explicit Window (int tracks = 2, int blocks = 200) : main (*shared)
+            explicit Window (int tracks = 2, int blocks = 200, bool stereoFirst = false) : main (*shared)
             {
                 session = tempDir ("session");
-                recordBaseTake (session, tracks, blocks);
+                recordBaseTake (session, tracks, blocks, stereoFirst);
                 main.openSessionFolder (session, true);
                 main.engine.prepareForTests (kRate, kBlock);
                 rebuild();
@@ -522,16 +524,35 @@ namespace zynforge
                 window.reset();
             }
 
-            beginTest ("Unlink is refused on a pair with audio, from the MIXER and from PATCH");
+            beginTest ("Unlink is refused on a pair recorded as stereo, from the MIXER and from PATCH");
             {
-                Window w (3);
-                expect (w.engine().linkStereoPair (1, true), "setup: a recorded pair");
+                Window w (3, 200, true);   // strips 1-2 are one stereo take; no mixer file was saved
+                expect (! w.track (0).isStereo.load(), "setup: the stereo take did not open as two mono strips");
+                expect (w.main.setStereoLink (0, true), "setup: the stereo take's halves could not be linked: " + w.status());
                 w.rebuild();
-                expect (! w.main.setStereoLink (1, false), "a pair with audio was unlinked");
-                expect (w.track (1).isStereo.load());
-                expect (w.status().contains ("already has audio"), w.status());
-                expect (PatchPage::linkRefusal (w.engine(), 1, true).contains ("already has audio"),
+                expect (! w.main.setStereoLink (0, false), "a pair recorded as stereo was unlinked");
+                expect (w.track (0).isStereo.load());
+                expect (w.status().contains ("This pair already has audio"), w.status());
+                expect (PatchPage::linkRefusal (w.engine(), 0, true).contains ("already has audio"),
                         "the PATCH pill would unlink it");
+            }
+
+            beginTest ("A link or unlink that puts strips back on their takes' layout is kept: RECORD's refusal asks for it");
+            {
+                {
+                    Window w (3, 200, true);   // a stereo take on two unlinked strips: RECORD refuses to continue it
+                    expect (PatchPage::linkRefusal (w.engine(), 0, false).isEmpty(), PatchPage::linkRefusal (w.engine(), 0, false));
+                    expect (w.main.setStereoLink (0, true), "a stereo take's halves could not be linked again: " + w.status());
+                    expect (w.track (0).isStereo.load());
+                }
+                {
+                    Window w (3);   // mono takes under a linked pair, as an older build left them
+                    expect (w.engine().linkStereoPair (1, true), "setup: a pair over two mono takes");
+                    w.rebuild();
+                    expect (PatchPage::linkRefusal (w.engine(), 1, true).isEmpty(), PatchPage::linkRefusal (w.engine(), 1, true));
+                    expect (w.main.setStereoLink (1, false), "a pair over two mono takes could not be unlinked: " + w.status());
+                    expect (! w.track (1).isStereo.load());
+                }
             }
 
             beginTest ("Strips added after the takes, with no audio, still link and unlink");

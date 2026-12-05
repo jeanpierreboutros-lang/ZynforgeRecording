@@ -432,6 +432,8 @@ namespace zynforge
         // pair that starts at `leftIndex`, or empty when it can. A strip with
         // audio keeps its layout, as Convert to Stereo refuses: RECORD continues
         // the session's takes and refuses one whose strip and file disagree.
+        // A change that puts the strips back on their take files' layout is
+        // the exception. Reads the session's take files, never during a take.
         juce::String stereoLinkRefusal (int leftIndex, bool link);
         // The strip has clips, or a take file of its own.
         bool trackHasAudio (int track) const;

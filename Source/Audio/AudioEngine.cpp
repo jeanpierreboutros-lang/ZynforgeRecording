@@ -2995,18 +2995,35 @@ namespace zynforge
         // Under a take the files are the take's: its drive is not asked.
         if (isRecording() || isCaptureFinalizing()) return "Stop recording before linking or unlinking a stereo pair";
         if (leftIndex < 0 || leftIndex + 1 >= recorder.getNumTracks()) return {};
-        // A continue compares every armed strip's layout with its file: a mono
-        // file under a linked L, any file under a linked R, or a two-channel
-        // file under an unlinked L, and RECORD refused the whole take with
-        // "different recorded channel layout", with nothing said at the link.
-        for (int track = leftIndex; track <= leftIndex + 1; ++track)
+        const bool leftHasAudio = trackHasAudio (leftIndex);
+        if (! leftHasAudio && ! trackHasAudio (leftIndex + 1)) return {};
+
+        // A continue compares every armed strip's layout with its take file: a
+        // mono file under a linked L, any file of R's own under a linked R, or a
+        // two-channel file under an unlinked L, and RECORD refused the whole take
+        // with "different recorded channel layout", nothing said at the link.
+        // The one change kept is the one that puts the strips back on their
+        // files' layout (a stereo take's halves linked again, a pair over mono
+        // takes unlinked), which that refusal asks for: "Restore the original
+        // layout". A session opened without its mixer file shows a stereo take
+        // as two mono strips.
+        const auto media = takeMedia();
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const auto channelsOf = [&] (int track)   // 0: no take file of its own; -1: unreadable
         {
-            if (! trackHasAudio (track)) continue;
-            if (! link) return "This pair already has audio, so it stays stereo; add mono channels for the next take";
-            return juce::String (track == leftIndex ? "This channel" : "The next channel")
-                 + " already has audio, so it stays mono; add a stereo channel for the next take";
-        }
-        return {};
+            const auto file = media.find (track);
+            if (! file.existsAsFile()) return 0;
+            const auto reader = openCheckedReader (formats, file);   // the header only
+            return reader != nullptr ? (int) reader->numChannels : -1;
+        };
+        const int left = channelsOf (leftIndex), right = channelsOf (leftIndex + 1);
+        const bool restoresTakes = link ? left == 2 && right == 0
+                                        : left >= 0 && left <= 1 && right >= 0 && right <= 1 && left + right > 0;
+        if (restoresTakes) return {};
+        if (! link) return "This pair already has audio, so it stays stereo; add mono channels for the next take";
+        return juce::String (leftHasAudio ? "This channel" : "The next channel")
+             + " already has audio, so it stays mono; add a stereo channel for the next take";
     }
 
     bool AudioEngine::convertToStereo (int track, juce::String* why, StereoConversion* report)
