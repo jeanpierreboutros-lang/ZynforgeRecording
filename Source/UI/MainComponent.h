@@ -46,6 +46,7 @@ namespace zynforge { class MixerFixTests; class UiFixTests; class NetFix20261116
 namespace zynforge { class Fix20261124MixerTests; }
 namespace zynforge { class SessionFix20261116Tests; class MainWindowFix20261116Tests; class MixerFix20261116Tests; }
 namespace zynforge { class EngineFix20261116Tests; class PlayFix20261116Tests; class DesignRenderHarness; }
+namespace zynforge { class Fix20261205PlayTests; }
 namespace zynforge { class Design20261117AlarmsTests; }
 namespace zynforge { class Design20261117PanelsTests; }
 namespace zynforge { class Fix20261124MainTests; }
@@ -770,6 +771,7 @@ private:
     friend struct zynforge::ConcurrencyAuditAccess;
     friend class zynforge::MixerFix20261116Tests;
     friend class zynforge::PlayFix20261116Tests;
+    friend class zynforge::Fix20261205PlayTests;
     friend class zynforge::Design20261117AlarmsTests;
     friend class zynforge::Design20261117PanelsTests;
     friend class zynforge::Fix20261124MainTests;
