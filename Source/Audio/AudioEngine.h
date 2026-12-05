@@ -428,6 +428,13 @@ namespace zynforge
         // empty when it can (convertToStereo). Reads the session's take listing,
         // never during a take.
         juce::String stereoConversionRefusal (int track);
+        // Why Link to next channel (link) or Unlink (! link) can't change the
+        // pair that starts at `leftIndex`, or empty when it can. A strip with
+        // audio keeps its layout, as Convert to Stereo refuses: RECORD continues
+        // the session's takes and refuses one whose strip and file disagree.
+        juce::String stereoLinkRefusal (int leftIndex, bool link);
+        // The strip has clips, or a take file of its own.
+        bool trackHasAudio (int track) const;
         // What a conversion moved to make room: for the status line, and so the
         // host can move the cues' saved patches the same way. A range is the
         // OLD channels that each moved one on (-1, -1 = none).

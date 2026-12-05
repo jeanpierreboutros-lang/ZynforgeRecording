@@ -647,7 +647,8 @@ namespace zynforge
             beginTest ("Batch Rename lists a stereo pair once, names both halves, and Return applies");
             {
                 Window w (3);
-                expect (w.main.setStereoLink (0, true));
+                // A recorded pair: Link refuses strips that have audio (MIX-02, 2026-12-05).
+                expect (w.engine().linkStereoPair (0, true));
                 w.rebuild();
                 w.main.showBatchRenameDialog();
                 expectEquals (modalCount(), 1);
@@ -670,7 +671,8 @@ namespace zynforge
             beginTest ("Batch Colour lists a stereo pair once and colours both halves");
             {
                 Window w (3);
-                expect (w.main.setStereoLink (0, true));
+                // A recorded pair: Link refuses strips that have audio (MIX-02, 2026-12-05).
+                expect (w.engine().linkStereoPair (0, true));
                 w.rebuild();
                 w.engine().setTrackColour (0, juce::Colour (0xffaa3322));
                 w.engine().setTrackColour (1, juce::Colour (0xff2233aa));

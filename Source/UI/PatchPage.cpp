@@ -713,13 +713,13 @@ namespace zynforge
 
     juce::String PatchPage::linkRefusal (AudioEngine& engine, int firstTrack, bool stereo)
     {
-        if (stereo) return {};
+        if (stereo) return engine.stereoLinkRefusal (firstTrack, false);
         auto& rec = engine.getRecorder();
         if (firstTrack < 0 || firstTrack >= rec.getNumTracks()) return "That channel no longer exists";
         if (firstTrack + 1 >= rec.getNumTracks())
             return "The last channel has no neighbour to link with -- right-click its MIXER strip for Convert to Stereo";
         if (rec.getTrack (firstTrack + 1).isStereo.load()) return "Unlink the neighbouring stereo pair first";
-        return {};
+        return engine.stereoLinkRefusal (firstTrack, true);
     }
 
     int PatchPage::offDeviceOutput (AudioEngine& engine, int firstTrack, bool stereo)

@@ -2974,14 +2974,38 @@ namespace zynforge
         // A recorded mono take can't continue as a stereo strip: RECORD refuses
         // a take whose file has another channel layout. An unlinked right half
         // of a stereo file counts too (getTrackAudioFile finds its channel 1).
-        const auto* clips = tryClipsFor (track);
-        if ((clips != nullptr && ! clips->empty()) || getTrackAudioFile (track).existsAsFile())
+        if (trackHasAudio (track))
             return "This channel already has audio, so it stays mono; add a stereo channel for the next take";
         // The right half is made as a new last strip first. A take file already
         // numbered for that slot would become its audio.
         if (getActiveSessionDir().isDirectory() && takeMedia().find (n).existsAsFile())
             return "A stray take file is numbered " + juce::String (n + 1)
                  + ", one past the last strip; move it out of Audio Files before making a channel stereo";
+        return {};
+    }
+
+    bool AudioEngine::trackHasAudio (int track) const
+    {
+        const auto* clips = tryClipsFor (track);
+        return (clips != nullptr && ! clips->empty()) || getTrackAudioFile (track).existsAsFile();
+    }
+
+    juce::String AudioEngine::stereoLinkRefusal (int leftIndex, bool link)
+    {
+        // Under a take the files are the take's: its drive is not asked.
+        if (isRecording() || isCaptureFinalizing()) return "Stop recording before linking or unlinking a stereo pair";
+        if (leftIndex < 0 || leftIndex + 1 >= recorder.getNumTracks()) return {};
+        // A continue compares every armed strip's layout with its file: a mono
+        // file under a linked L, any file under a linked R, or a two-channel
+        // file under an unlinked L, and RECORD refused the whole take with
+        // "different recorded channel layout", with nothing said at the link.
+        for (int track = leftIndex; track <= leftIndex + 1; ++track)
+        {
+            if (! trackHasAudio (track)) continue;
+            if (! link) return "This pair already has audio, so it stays stereo; add mono channels for the next take";
+            return juce::String (track == leftIndex ? "This channel" : "The next channel")
+                 + " already has audio, so it stays mono; add a stereo channel for the next take";
+        }
         return {};
     }
 
