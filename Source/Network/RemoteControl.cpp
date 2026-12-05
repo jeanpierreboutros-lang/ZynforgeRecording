@@ -190,9 +190,12 @@ namespace zynforge
         consoleCapture.store (on, std::memory_order_relaxed);
     }
 
-    // A desk channel belongs to the strip that hears that channel, as
+    // A desk channel belongs to the strip patched to that channel, as
     // trim-follow's gain does (setDeskChannelGain): after a strip drag or a
-    // PATCH change, strip N is not desk channel N.
+    // PATCH change, strip N is not desk channel N. The patch is the saved
+    // request, not the input a strip wraps onto on a smaller device: there
+    // every strip past the last input took desk channel 1's or 2's name, and a
+    // tablet mute of channel 1 muted them all (audit 2026-12-04 NET-02).
     template <typename Apply>
     void RemoteControl::forStripsHearing (int oneBasedIndex, Apply&& apply)
     {
@@ -200,10 +203,8 @@ namespace zynforge
         if (deskChannel < 0) return;
         auto& recorder = engine.getRecorder();
         const juce::ScopedLock sl (recorder.getStructureLock());
-        const int numInputs = engine.getCurrentDeviceInputCount();
         for (int i = 0; i < recorder.getNumTracks(); ++i)
-            if (listenedInput (i, recorder.getTrack (i).inputRouting.load (std::memory_order_relaxed), numInputs)
-                == deskChannel)
+            if (patchedInput (i, recorder.getTrack (i).inputRouting.load (std::memory_order_relaxed)) == deskChannel)
                 apply (i);
     }
 
@@ -235,7 +236,17 @@ namespace zynforge
 
     void RemoteControl::onRemoteChannelArm (int oneBasedIndex, bool armed)
     {
-        forStripsHearing (oneBasedIndex, [&] (int strip) { engine.setTrackArmed (strip, armed); });
+        bool refused = false;
+        forStripsHearing (oneBasedIndex, [&] (int strip) { refused = ! engine.setTrackArmed (strip, armed) || refused; });
+        // The engine refuses an arm during a take, and the tablet's press did
+        // nothing and said nothing (audit 2026-12-04 NET-05).
+        if (refused && engine.isRecording())
+        {
+            const auto notice = "Remote arm of desk channel " + juce::String (oneBasedIndex)
+                              + " refused -- a take is rolling; arm changes wait for STOP";
+            logOsc ("osc: " + notice);
+            showHostStatus (notice);
+        }
     }
 
     std::map<int, juce::String> RemoteControl::takeCapturedConsoleNames()

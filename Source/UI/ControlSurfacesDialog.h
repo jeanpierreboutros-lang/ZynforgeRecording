@@ -171,9 +171,8 @@ namespace zynforge
                 { l.setText (t, juce::dontSendNotification); l.setColour (juce::Label::textColourId, c);
                   l.setFont (brand::type::ui (13.0f, b)); addAndMakeVisible (l); };
 
-                const auto host = juce::SystemStats::getComputerName() + ".local";
                 lab (connKey, "Connection",  brand::textSecondary);
-                lab (connVal, "osc.udp://" + host + ":" + juce::String (oscPort (e)) + "/", brand::textPrimary, true);
+                lab (connVal, connectionText(), brand::textPrimary, true);
                 lab (portKey, "Listen Port", brand::textSecondary);
                 lab (addrKey, "Address root", brand::textSecondary);
                 lab (addrVal, juce::String (info.prefix) + "*", brand::textPrimary, true);
@@ -199,7 +198,7 @@ namespace zynforge
                     // A button that sends the address alone sends the same
                     // packet on press and release; for STOP that was two taps.
                     valueHelp.setText ("Buttons send a value before the token: /zynforge/stop 1 on press, "
-                                       "0 on release. A STOP with no value is refused.",
+                                       "0 on release. RECORD, PLAY, STOP or SCENE with no value is refused.",
                                        juce::dontSendNotification);
                     valueHelp.setFont (brand::type::caption());
                     valueHelp.setColour (juce::Label::textColourId, brand::textSecondary);
@@ -313,6 +312,17 @@ namespace zynforge
             }
 
         private:
+            // Where the one OSC listener is: every OSC console shares it and its
+            // port. The saved port showed an address nothing listened on when
+            // another console's panel had changed it (audit 2026-12-04 NET-08).
+            juce::String connectionText() const
+            {
+                const auto& remotes = engine.getRemotes();
+                if (! remotes.isOscListening())
+                    return "Not listening (port " + juce::String (oscPort (engine)) + " when ticked)";
+                return "osc.udp://" + juce::SystemStats::getComputerName() + ".local:"
+                       + juce::String (remotes.getOscPort()) + "/";
+            }
             juce::String ipPropKey()   const { return juce::String ("cs_") + info.key + "_ip"; }
             juce::String portPropKey() const { return juce::String ("cs_") + info.key + "_port"; }
 
@@ -331,14 +341,16 @@ namespace zynforge
             void rebind()
             {
                 const int port = juce::jlimit (1, 65535, portEd.getText().getIntValue());
+                auto& remotes = engine.getRemotes();
                 bool listening = true;
+                // One listener and one port for every OSC console, so Apply
+                // moves it whichever console it is reading: only this console's
+                // own panel did, and another's saved a port nothing listened on.
                 // Restarts only for a new port (startOsc): a restart makes a new
                 // token, and Apply with nothing changed stranded the tablet.
-                if (engine.getRemotes().isOscListening() && engine.getRemotes().getOscDialect() == info.dialect)
-                    listening = engine.getRemotes().startOsc (port, info.dialect);
-                connVal.setText (listening ? "osc.udp://" + juce::SystemStats::getComputerName() + ".local:"
-                                                 + juce::String (port) + "/"
-                                           : portTakenText (port),
+                if (remotes.isOscListening())
+                    listening = remotes.startOsc (port, remotes.getOscDialect());
+                connVal.setText (listening ? connectionText() : portTakenText (port),
                                  juce::dontSendNotification);
                 connVal.setColour (juce::Label::textColourId, listening ? brand::textPrimary : brand::textDanger);
             }

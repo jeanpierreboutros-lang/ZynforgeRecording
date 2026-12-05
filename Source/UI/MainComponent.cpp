@@ -1349,6 +1349,19 @@ std::optional<bool> MainComponent::handleRemoteTransport (
 
     if (action == A::StartRecord || action == A::ToggleRecord)
     {
+        // A helper take reads as recording until the helper answers STOP (its
+        // status a moment longer), so a press while the last take was still
+        // closing was ACKed as a start and nothing started (audit 2026-12-04
+        // MAIN-01). Refused and said; never held, as the desk was told no take
+        // started.
+        const bool helperRolling = daemonModeActive() && captureSupervisor.isDaemonRecording();
+        if ((recording || helperRolling) && (captureMetadataPending || captureSupervisor.isStopInFlight()))
+        {
+            error = "previous take still stopping; send RECORD again once it has closed";
+            showRecordRefusal ("Remote RECORD refused -- the previous take is still stopping; "
+                               "RECORD again once it has closed");
+            return false;
+        }
         if (recording) return true;
         if (useCaptureDaemon && ! captureSupervisor.isAttached())
         {
@@ -1358,11 +1371,14 @@ std::optional<bool> MainComponent::handleRemoteTransport (
         }
         // A daemon take this window has not adopted yet still rolls, and a
         // press there is a STOP, which a remote start must never turn into.
-        if (daemonModeActive() && captureSupervisor.isDaemonRecording()) return true;
+        if (helperRolling) return true;
         // During a punch's post-roll a RECORD press would end the punch.
         if (punchSessionActive)
         {
             error = "a punch is in progress on the host";
+            // Pre-flight never ran, so nothing else puts this on screen
+            // (audit 2026-12-04 NET-05).
+            showRecordRefusal ("Remote RECORD refused -- a punch is in progress; STOP on the Mac ends it");
             return false;
         }
 

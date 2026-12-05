@@ -550,7 +550,7 @@ namespace zynforge
                 ConsoleLink link;
                 std::vector<ConsoleMessage> sent;
                 link.setMessageHook ([&] (const ConsoleMessage& m) { sent.push_back (m); });
-                link.nextSubscribeMs = juce::Time::currentTimeMillis() + 60000;   // not what this asks about
+                link.nextSubscribeMs = (juce::int64) juce::Time::getMillisecondCounterHiRes() + 60000;   // not what this asks about
                 link.nextProbeMs = 1;
                 link.timerCallback();
                 expectEquals ((int) sent.size(), 1);
@@ -565,7 +565,7 @@ namespace zynforge
                 juce::StringArray said;
                 link.onStatus = [&] (const juce::String& s) { said.add (s); };
                 link.setMessageHook ([] (const ConsoleMessage&) {});
-                link.connectedAtMs = juce::Time::currentTimeMillis() - ConsoleLink::kDeskSilentMs - 1000;
+                link.connectedAtMs = (juce::int64) juce::Time::getMillisecondCounterHiRes() - ConsoleLink::kDeskSilentMs - 1000;
                 link.timerCallback();
                 link.timerCallback();
                 expect (link.getHealth() == Health::NotAnswered);
@@ -861,7 +861,7 @@ namespace zynforge
                 file.deleteFile();
                 main.consoleCaptureGains();
                 // Slow, not lost: the link's own deadline has not passed.
-                main.consoleLink.gainDeadlineMs = juce::Time::currentTimeMillis() + 60000;
+                main.consoleLink.gainDeadlineMs = (juce::int64) juce::Time::getMillisecondCounterHiRes() + 60000;
                 pumpUntil ([] { return false; }, 1800);
                 desk.answer();
                 expect (main.consoleLink.isGainCaptureComplete(), "fixture: the capture never completed");

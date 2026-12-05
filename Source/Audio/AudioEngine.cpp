@@ -208,13 +208,16 @@ namespace zynforge
         // never a sentinel permitting a console update to rebaseline a take.
     }
 
+    // By patch, as desk names are (RemoteControl::forStripsHearing): the saved
+    // request, never the input a strip wraps onto on a smaller device. No desk
+    // channel (-1: channel 0, or no number) is nobody's; it matched every strip
+    // with no input (audit 2026-12-04 NET-02).
     void AudioEngine::setDeskChannelGain (int deskChannel, float dB)
     {
+        if (deskChannel < 0) return;
         const juce::ScopedLock sl (recorder.getStructureLock());
-        const int numInputs = getCurrentDeviceInputCount();
         for (int i = 0; i < recorder.getNumTracks(); ++i)
-            if (listenedInput (i, recorder.getTrack (i).inputRouting.load (std::memory_order_relaxed), numInputs)
-                == deskChannel)
+            if (patchedInput (i, recorder.getTrack (i).inputRouting.load (std::memory_order_relaxed)) == deskChannel)
                 setTrackLiveInputGain (i, dB);
     }
 

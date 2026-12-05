@@ -64,6 +64,17 @@ namespace zynforge::mcu
 
     struct ButtonHit { Action action { Action::None }; int strip { -1 }; };
 
+    // A surface that has just started up (power cycle, replug) announces itself
+    // with the Mackie host-connection SysEx: F0 00 00 66 <model> 01 ... F7, the
+    // connection query, or 03, its confirmation. It shows its power-on state
+    // until the host sends everything again. `data` is the SysEx body, without
+    // F0 and F7 (juce::MidiMessage::getSysExData).
+    inline bool surfaceStartedUp (const juce::uint8* data, int size) noexcept
+    {
+        return data != nullptr && size >= 5 && data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x66
+            && (data[4] == 0x01 || data[4] == 0x03);
+    }
+
     inline ButtonHit decodeButton (int note) noexcept
     {
         if (note >= RecBase    && note < RecBase + 8)    return { Action::Arm,    note - RecBase };

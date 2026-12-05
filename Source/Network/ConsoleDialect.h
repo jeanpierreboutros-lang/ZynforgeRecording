@@ -18,7 +18,9 @@
 
 #include "ConsoleTransport.h"
 
+#include <array>
 #include <functional>
+#include <memory>
 
 namespace zynforge
 {
@@ -256,7 +258,10 @@ namespace zynforge
         // A&H SysEx probe: F0 00 00 1A 50 <model> 01 00 F7 (system enquiry).
         d.probe = []
         { return ConsoleMessage ("midi", { 0xF0, 0x00, 0x00, 0x1A, 0x50, 0x10, 0x01, 0x00, 0xF7 }); };
-        d.parse = [] (const ConsoleMessage& m) -> ConsoleEvent
+        // The last Bank Select (CC0) seen on each MIDI channel. Message thread,
+        // like every parse; shared by the copies of this dialect a profile makes.
+        auto banks = std::make_shared<std::array<int, 16>>();
+        d.parse = [banks] (const ConsoleMessage& m) -> ConsoleEvent
         {
             if (m.address != "midi" || m.args.empty()) return {};
             const int b0 = m.intArg (0);
@@ -266,9 +271,18 @@ namespace zynforge
                 && m.intArg (1) == 0x00 && m.intArg (2) == 0x00 && m.intArg (3) == 0x1A)
                 return { ConsoleEvent::Type::HandshakeOk };
 
-            // Scene recall arrives as Bank Select (CC0) + Program Change.
+            // Scene recall arrives as Bank Select (CC0) + Program Change, two
+            // messages: scene = bank * 128 + program + 1. Dropping the bank
+            // marked scene 129 as "Scene 1", and Follow jumped to the wrong
+            // song (audit 2026-12-04 NET-03).
+            if ((b0 & 0xF0) == 0xB0 && m.args.size() >= 3 && m.intArg (1) == 0x00)
+            {
+                (*banks)[(size_t) (b0 & 0x0F)] = juce::jlimit (0, 127, m.intArg (2));
+                return {};
+            }
             if ((b0 & 0xF0) == 0xC0 && m.args.size() >= 2)
-                return { ConsoleEvent::Type::SceneRecalled, m.intArg (1) + 1 };
+                return { ConsoleEvent::Type::SceneRecalled,
+                         (*banks)[(size_t) (b0 & 0x0F)] * 128 + m.intArg (1) + 1 };
             return {};
         };
         return d;

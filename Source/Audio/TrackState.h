@@ -249,4 +249,13 @@ namespace zynforge
         const int input = effectiveInputRouting (strip, requested, numInputs);
         return input < -1 ? strip : input;
     }
+
+    // The desk channel a strip is patched to: its saved request, whatever the
+    // open device. Never the input it wraps onto on a smaller device, which is
+    // a Mac input and no desk channel. A default patch is the strip's own
+    // channel. -1 = none.
+    inline int patchedInput (int strip, int requested) noexcept
+    {
+        return requested < -1 ? strip : requested;
+    }
 }
