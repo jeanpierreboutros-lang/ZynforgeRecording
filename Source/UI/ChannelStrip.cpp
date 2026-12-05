@@ -399,11 +399,11 @@ namespace zynforge
         }
 
         // For LEFT clicks, ignore those that originated on an actual
-        // interactive child (the fader cap, a button, a combo). The
-        // bubble-up through addMouseListener(this, true) means we see those
-        // events on the strip too; without this guard, dragging a button or
-        // fader would also select the strip. originalComponent is the leaf
-        // that received the click; if it isn't 'this', the leaf handles it.
+        // interactive child (the fader cap, a button, a combo). The strip
+        // listens to every child (see the constructor), so it sees those
+        // events too; without this guard, dragging a button or fader would
+        // also select the strip. originalComponent is the leaf that received
+        // the click; if it isn't 'this', the leaf handles it.
         if (e.eventComponent != this && e.originalComponent != this)
             return;
 
@@ -895,8 +895,14 @@ namespace zynforge
         // Bubble every child component's mouseDown up to this strip so a
         // right-click anywhere on the strip -- even on a button or fader --
         // opens the context menu. The child has had the press by then, which
-        // is why each of them ignores a menu press (see mouseDown).
-        addMouseListener (this, true);
+        // is why each of them ignores a menu press (see mouseDown). Listened
+        // to on the children, never on the strip itself: JUCE hands a
+        // component's own listeners every event it has just had, so a press
+        // on the strip's own area ran mouseDown twice. A Shift/Cmd-click
+        // toggled the selection back, and a right-click stacked two menus
+        // whose second pick ran Delete Channel or Link again.
+        for (auto* child : getChildren())
+            child->addMouseListener (this, true);
     }
 
     // Only the R lifts while a take rolls; the button repaints itself. The

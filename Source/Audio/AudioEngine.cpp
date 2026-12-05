@@ -3069,8 +3069,7 @@ namespace zynforge
         // A recorded mono take can't continue as a stereo strip: RECORD refuses
         // a take whose file has another channel layout. An unlinked right half
         // of a stereo file counts too (getTrackAudioFile finds its channel 1).
-        const auto* clips = tryClipsFor (track);
-        if ((clips != nullptr && ! clips->empty()) || getTrackAudioFile (track).existsAsFile())
+        if (trackHasAudio (track))
             return "This channel already has audio, so it stays mono; add a stereo channel for the next take";
         // The right half is made as a new last strip first. A take file already
         // numbered for that slot would become its audio.
@@ -3078,6 +3077,48 @@ namespace zynforge
             return "A stray take file is numbered " + juce::String (n + 1)
                  + ", one past the last strip; move it out of Audio Files before making a channel stereo";
         return {};
+    }
+
+    bool AudioEngine::trackHasAudio (int track) const
+    {
+        const auto* clips = tryClipsFor (track);
+        return (clips != nullptr && ! clips->empty()) || getTrackAudioFile (track).existsAsFile();
+    }
+
+    juce::String AudioEngine::stereoLinkRefusal (int leftIndex, bool link)
+    {
+        // Under a take the files are the take's: its drive is not asked.
+        if (isRecording() || isCaptureFinalizing()) return "Stop recording before linking or unlinking a stereo pair";
+        if (leftIndex < 0 || leftIndex + 1 >= recorder.getNumTracks()) return {};
+        const bool leftHasAudio = trackHasAudio (leftIndex);
+        if (! leftHasAudio && ! trackHasAudio (leftIndex + 1)) return {};
+
+        // A continue compares every armed strip's layout with its take file: a
+        // mono file under a linked L, any file of R's own under a linked R, or a
+        // two-channel file under an unlinked L, and RECORD refused the whole take
+        // with "different recorded channel layout", nothing said at the link.
+        // The one change kept is the one that puts the strips back on their
+        // files' layout (a stereo take's halves linked again, a pair over mono
+        // takes unlinked), which that refusal asks for: "Restore the original
+        // layout". A session opened without its mixer file shows a stereo take
+        // as two mono strips.
+        const auto media = takeMedia();
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        const auto channelsOf = [&] (int track)   // 0: no take file of its own; -1: unreadable
+        {
+            const auto file = media.find (track);
+            if (! file.existsAsFile()) return 0;
+            const auto reader = openCheckedReader (formats, file);   // the header only
+            return reader != nullptr ? (int) reader->numChannels : -1;
+        };
+        const int left = channelsOf (leftIndex), right = channelsOf (leftIndex + 1);
+        const bool restoresTakes = link ? left == 2 && right == 0
+                                        : left >= 0 && left <= 1 && right >= 0 && right <= 1 && left + right > 0;
+        if (restoresTakes) return {};
+        if (! link) return "This pair already has audio, so it stays stereo; add mono channels for the next take";
+        return juce::String (leftHasAudio ? "This channel" : "The next channel")
+             + " already has audio, so it stays mono; add a stereo channel for the next take";
     }
 
     bool AudioEngine::convertToStereo (int track, juce::String* why, StereoConversion* report)

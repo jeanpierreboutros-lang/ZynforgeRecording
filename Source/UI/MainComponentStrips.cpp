@@ -849,6 +849,8 @@ bool MainComponent::setStereoLink (int i, bool link)
     if (i < 0 || i + 1 >= engine.getRecorder().getNumTracks()) return false;
     if (link && engine.getRecorder().getTrack (i + 1).isStereo.load())
     { showStatus ("Unlink the neighbouring stereo pair first"); return false; }
+    if (const auto why = engine.stereoLinkRefusal (i, link); why.isNotEmpty())
+    { showStatus (why); return false; }
     if (! engine.linkStereoPair (i, link))
     { showStatus ("Stop recording before linking or unlinking a stereo pair"); return false; }
     if (link)

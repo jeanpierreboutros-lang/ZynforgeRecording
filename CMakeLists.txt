@@ -255,6 +255,7 @@ target_sources(ZynforgeRecordingTests PRIVATE
     Source/Tests/Fix20261205SessionTests.cpp
     Source/Tests/Fix20261124NetTests.cpp
     Source/Tests/Fix20261124MixerTests.cpp
+    Source/Tests/Fix20261205MixerTests.cpp
     Source/Tests/Fix20261124HelperTests.cpp
     Source/Tests/Fix20261205NetTests.cpp
     Source/Tests/Fix20261205EngineTests.cpp

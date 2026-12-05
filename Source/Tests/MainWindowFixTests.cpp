@@ -895,7 +895,8 @@ namespace zynforge
 
             beginTest ("A link that runs off the device says what R really hears");
             {
-                Window w (4);
+                Window w (2);
+                w.engine().setStripCount (4);   // strips 3-4 have no audio: Link refuses strips that do
                 w.engine().setTrackInputRouting (2, 7);      // the silent device has 8 inputs
                 expect (w.main.setStereoLink (2, true));
                 const auto notice = w.engine().pairWrapNotice (2);
