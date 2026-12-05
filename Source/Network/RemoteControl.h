@@ -156,7 +156,7 @@ namespace zynforge
         juce::uint32                  lastJogNoticeMs { 0 };
         scenefollow::Facts sceneFacts() const;
         scenefollow::Facts punchFacts() const;
-        // Every strip listening to this 0-based desk channel. Message thread.
+        // Every strip patched to this 1-based desk channel. Message thread.
         template <typename Apply> void forStripsHearing (int oneBasedIndex, Apply&&);
 
         AudioEngine& engine;
