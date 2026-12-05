@@ -48,7 +48,7 @@ namespace zynforge { class SessionFix20261116Tests; class MainWindowFix20261116T
 namespace zynforge { class EngineFix20261116Tests; class PlayFix20261116Tests; class DesignRenderHarness; }
 namespace zynforge { class Design20261117AlarmsTests; }
 namespace zynforge { class Design20261117PanelsTests; }
-namespace zynforge { class Fix20261124MainTests; }
+namespace zynforge { class Fix20261124MainTests; class Fix20261205MainTests; }
 namespace zynforge { class Fix20261124SessionTests; }
 namespace zynforge { class Fix20261124EditTests; }
 
@@ -1005,6 +1005,7 @@ public:
     // Tests: runs on the QC or song-scan worker before each take or strip it reads.
     static inline std::shared_ptr<const std::function<void()>> analysisStepForTests;
 private:
+    friend class zynforge::Fix20261205MainTests;
     // The idle record-time figure is worked out again every 4.8 s between
     // takes, once its drives have answered on a thread of their own
     // (refreshIdleRecordTime). Message thread.
