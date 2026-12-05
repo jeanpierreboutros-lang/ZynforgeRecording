@@ -5,6 +5,7 @@
 #include "../Audio/CallbackWatchdog.h"
 #include "../Audio/CycleGapDetector.h"
 #include "../Audio/MultitrackRecorder.h"
+#include "../Audio/RideThrough.h"
 #include "../Network/CaptureIdentity.h"
 #include "../Network/CaptureLink.h"
 
@@ -18,6 +19,7 @@ namespace zynforge { class CapturePathTests; }
 namespace zynforge { class CaptureHelperTests; }
 namespace zynforge { class CaptureFix20261116Tests; }
 namespace zynforge { class Fix20261124HelperTests; }
+namespace zynforge { class Fix20261205EngineTests; }
 
 namespace zynforge::capture
 {
@@ -36,7 +38,13 @@ namespace zynforge::capture
     // recorder's RT-safe path. The device manager is the exception: JUCE
     // runs its own device-change handling on the message thread (CaptureMain's
     // main loop), so every command that opens, changes or detaches the device
-    // hands that work to the message thread and waits (runDeviceWork). Test
+    // hands that work to the message thread and waits (runDeviceWork). A
+    // restart CoreAudio asks for (kAudioDevicePropertyDeviceHasChanged) stops
+    // the device from CoreAudio's own notification thread, though, inside
+    // JUCE's device locks; JUCE starts it again 100 ms later on the message
+    // thread. So audioDeviceStopped only holds the take open (ride-through,
+    // HELP-01), and a take that is not taken back ends on the status thread
+    // (serviceRideThrough), never inside JUCE's callback. Test
     // mode skips the device; tests feed blocks via processTestBlock,
     // mirroring the GUI suite's CallbackFixture.
     class CaptureDaemon final : public juce::AudioIODeviceCallback
@@ -116,12 +124,27 @@ namespace zynforge::capture
         friend class zynforge::CaptureHelperTests;
         friend class zynforge::CaptureFix20261116Tests;
         friend class zynforge::Fix20261124HelperTests;
+        friend class zynforge::Fix20261205EngineTests;
         std::function<void()> registerCallbackForTests;
         void handleCommand (const Command&);
         bool runDeviceWork (const std::function<void()>& work);
         juce::String reopenDevice (const juce::XmlElement& state, double wantedRate, int trackCount,
                                    const std::function<void()>& applyTracks);
         void statusLoop();
+        // ── A take outlives a restart of its device (HELP-01) ──────────
+        // As in the window (AudioEngine, ADR 2026-11-11, RideThrough.h): a
+        // device that stops under a take whose input is still listed holds
+        // the take open (capture paused) for ridethrough::kGraceMs. The same
+        // device back at the take's rate, inputs and buffer carries it on,
+        // the time away written as silence and counted as missed. Anything
+        // else that starts meanwhile runs silent, and is prepared for once
+        // the take is over. Not back in time: the take ends as a device loss,
+        // on the status thread. Runs from the status loop at 10 Hz; tests
+        // pass their own clock.
+        void serviceRideThrough (juce::uint32 nowMs);
+        bool holdTakeForDevice();          // audioDeviceStopped, any thread
+        void endRideThrough();             // the take is over: the callback captures again
+        juce::String rideNotice();
         EngineStatus buildStatus();
         bool watchCallback();
         void releaseFinishedTake();
@@ -172,6 +195,35 @@ namespace zynforge::capture
         // prepare for the running device once the files are final.
         std::atomic<bool>   deviceRestartPending { false };
         juce::String        buildId;
+
+        // HELP-01. The device the take started on, and the wait for it. Under
+        // rideLock, which is taken alone or inside commandLock, never around
+        // anything slow.
+        struct TakeDevice
+        {
+            juce::String input;
+            double rate { 0.0 };
+            int block { 0 }, inputs { 0 };
+        };
+        struct RideThrough
+        {
+            bool active { false };
+            bool closing { false };   // ending as a device loss: nothing starting now carries it on
+            juce::uint32 startedMs { 0 };
+            juce::uint64 id { 0 };
+        };
+        std::mutex                rideLock;
+        TakeDevice                takeDevice;
+        RideThrough               ride;
+        juce::uint64              rideSequence { 0 };
+        std::atomic<int>          deviceInputs { 0 };                 // active inputs of the device that runs
+        std::atomic<bool>         deviceRideThrough { false };        // the callback captures nothing
+        std::atomic<bool>         resumeGapPending { false };         // the next block writes the gap first
+        std::atomic<bool>         watchdogExcusePending { false };    // the wait was no stall
+        std::atomic<juce::int64>  lastCaptureTicks { 0 };             // audio thread
+        std::atomic<int>          lastCaptureBlock { 0 };
+        std::atomic<juce::int64>  rideGapFrames { 0 };                // silence written this take
+        std::atomic<int>          rideOutcome { 0 };                  // ridethrough::Outcome
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CaptureDaemon)
     };
