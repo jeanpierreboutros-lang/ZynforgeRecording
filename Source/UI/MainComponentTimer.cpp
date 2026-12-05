@@ -408,6 +408,9 @@ void MainComponent::updateClockAndDiskCadence (double deviceSR)
     double      timerSR = deviceSR;
     // Which drives the SMART readings are for. Paths only, no disk.
     noteSmartDrives();
+    // A marker list a drive did not take is written again every few seconds,
+    // on a thread of its own, until it lands.
+    markers.retryOwedWrites();
 
     if (engine.isRecording())
     {

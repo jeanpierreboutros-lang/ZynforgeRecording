@@ -23,10 +23,11 @@ namespace zynforge
         return atomicfile::writeText (markersFileFor (dir), json);
     }
 
-    // The newest list waiting to reach the disk. Only the newest matters, each
-    // one is the whole list, and the thread exits once nothing is waiting. It
-    // owns this and nothing of the manager, so a write that never returns
-    // strands only that thread.
+    // One folder's lists on their way to its disk. Only the newest matters,
+    // each one is the whole list, and the thread exits once nothing is
+    // waiting. It owns this and nothing of the manager, so a write that never
+    // returns strands only that thread and that folder: each folder has a
+    // queue of its own, and another session's markers go on landing.
     struct MarkersManager::SaveQueue
     {
         struct Save { juce::File dir; juce::String json; };
@@ -35,11 +36,18 @@ namespace zynforge
         std::optional<Save> waiting;
         // The newest list handed to the queue, until a write of it lands. A
         // reload of that folder reads this, not a file the write has not
-        // reached, and a failed write leaves it here for the next save.
+        // reached, and a failed write leaves it here to be written again.
         std::optional<Save> unlanded;
         bool writing { false };
+        // The last write of `unlanded` did not land: it is written again once
+        // retryAtMs has passed, and the failure is said once per run of them.
+        bool failed { false }, failureTold { false };
+        double retryAtMs { 0.0 };
+        int retryDelayMs { 5000 };
         std::function<void()> beforeWriteForTests;
-        MarkersManager* owner { nullptr };   // message thread only
+        // The manager, read and cleared on the message thread only: null once
+        // it is gone, so a write that lands later tells nobody.
+        std::shared_ptr<MarkersManager*> owner;
 
         // Later saves must queue behind a write in progress, or a slow old list
         // could land on top of a newer one.
@@ -49,29 +57,64 @@ namespace zynforge
             return writing;
         }
 
-        std::optional<juce::String> unlandedFor (const juce::File& dir)
+        std::optional<juce::String> owedList()
         {
             const std::lock_guard<std::mutex> guard (lock);
-            if (unlanded.has_value() && unlanded->dir == dir) return unlanded->json;
+            if (unlanded.has_value()) return unlanded->json;
             return std::nullopt;
         }
 
-        // A newer list reached this folder some other way.
-        void landed (const juce::File& dir)
+        // Message thread: what the owner is told about a failed or landed list.
+        static void tell (const std::shared_ptr<SaveQueue>& queue, const juce::File& dir, bool saved)
         {
-            const std::lock_guard<std::mutex> guard (lock);
-            if (unlanded.has_value() && unlanded->dir == dir) unlanded.reset();
+            if (auto* manager = *queue->owner; manager != nullptr && manager->onSaveTrouble != nullptr)
+                manager->onSaveTrouble (dir, saved);
         }
 
-        static void add (const std::shared_ptr<SaveQueue>& queue, Save save)
+        // A write of `save` finished. True in `tellFailure` / `tellLanded` when
+        // that is news to the engineer. Under the lock.
+        void settle (const Save& save, bool written, bool& tellFailure, bool& tellLanded)
         {
+            const bool newest = unlanded.has_value() && unlanded->dir == save.dir && unlanded->json == save.json;
+            if (! newest) return;   // a newer list is on its way
+            if (written)
+            {
+                unlanded.reset();
+                tellLanded = failureTold;
+                failed = failureTold = false;
+                return;
+            }
+            failed = true;
+            retryAtMs = juce::Time::getMillisecondCounterHiRes() + retryDelayMs;
+            tellFailure = ! failureTold;
+            failureTold = true;
+        }
+
+        // A list the message thread wrote itself, or could not. Only with no
+        // writer running, so nothing else touches the queue meanwhile.
+        static void settleOnMessageThread (const std::shared_ptr<SaveQueue>& queue, const Save& save, bool written)
+        {
+            bool tellFailure = false, tellLanded = false;
             {
                 const std::lock_guard<std::mutex> guard (queue->lock);
-                queue->unlanded = save;
-                queue->waiting = std::move (save);
-                if (queue->writing) return;
-                queue->writing = true;
+                if (written)
+                {
+                    // The newest list landed: whatever was owed here is out of date.
+                    queue->unlanded.reset();
+                    tellLanded = queue->failureTold;
+                    queue->failed = queue->failureTold = false;
+                }
+                else
+                {
+                    queue->unlanded = save;
+                    queue->settle (save, false, tellFailure, tellLanded);
+                }
             }
+            if (tellFailure || tellLanded) tell (queue, save.dir, tellLanded);
+        }
+
+        static void startWriter (const std::shared_ptr<SaveQueue>& queue)
+        {
             std::thread ([queue]
             {
                 juce::Thread::setCurrentThreadName ("Marker writer");
@@ -89,37 +132,140 @@ namespace zynforge
                     if (hook != nullptr) hook();
                     juce::File kept;
                     const bool written = writeMarkers (next.dir, next.json, kept);
+                    bool tellFailure = false, tellLanded = false;
                     {
                         const std::lock_guard<std::mutex> guard (queue->lock);
-                        if (written && queue->unlanded.has_value() && queue->unlanded->dir == next.dir
-                            && queue->unlanded->json == next.json)
-                            queue->unlanded.reset();
+                        queue->settle (next, written, tellFailure, tellLanded);
                     }
                     if (kept != juce::File())
                         juce::MessageManager::callAsync ([queue, kept]
                         {
-                            if (queue->owner != nullptr && queue->owner->onDamagedFileKept != nullptr)
-                                queue->owner->onDamagedFileKept (kept);
+                            if (auto* manager = *queue->owner; manager != nullptr && manager->onDamagedFileKept != nullptr)
+                                manager->onDamagedFileKept (kept);
                         });
+                    if (tellFailure || tellLanded)
+                        juce::MessageManager::callAsync ([queue, dir = next.dir, tellLanded]
+                                                         { tell (queue, dir, tellLanded); });
                 }
             }).detach();
         }
+
+        static void add (const std::shared_ptr<SaveQueue>& queue, Save save)
+        {
+            {
+                const std::lock_guard<std::mutex> guard (queue->lock);
+                queue->unlanded = save;
+                queue->waiting = std::move (save);
+                if (queue->writing) return;
+                queue->writing = true;
+            }
+            startWriter (queue);
+        }
+
+        // A list a write did not land goes to the writer again, once its delay
+        // is up (`now` skips the delay). Never on the message thread's own
+        // disk access: the drive that failed may be the one that hangs.
+        static void retry (const std::shared_ptr<SaveQueue>& queue, bool now)
+        {
+            {
+                const std::lock_guard<std::mutex> guard (queue->lock);
+                if (! queue->unlanded.has_value() || ! queue->failed || queue->writing) return;
+                if (! now && juce::Time::getMillisecondCounterHiRes() < queue->retryAtMs) return;
+                queue->waiting = queue->unlanded;
+                queue->writing = true;
+            }
+            startWriter (queue);
+        }
     };
 
-    MarkersManager::MarkersManager() : saveQueue (std::make_shared<SaveQueue>())
-    {
-        saveQueue->owner = this;
-    }
+    MarkersManager::MarkersManager() = default;
 
     MarkersManager::~MarkersManager()
     {
-        saveQueue->owner = nullptr;
+        *self = nullptr;
+    }
+
+    std::shared_ptr<MarkersManager::SaveQueue> MarkersManager::queueFor (const juce::File& dir) const
+    {
+        auto& queue = saveQueues[dir.getFullPathName()];
+        if (queue == nullptr)
+        {
+            queue = std::make_shared<SaveQueue>();
+            queue->owner = self;
+            queue->retryDelayMs = retryDelayMs;
+            queue->beforeWriteForTests = beforeWriteForTests;
+        }
+        return queue;
     }
 
     void MarkersManager::setBeforeDeferredWriteForTests (std::function<void()> hook)
     {
-        const std::lock_guard<std::mutex> guard (saveQueue->lock);
-        saveQueue->beforeWriteForTests = std::move (hook);
+        beforeWriteForTests = hook;
+        for (auto& entry : saveQueues)
+        {
+            const std::lock_guard<std::mutex> guard (entry.second->lock);
+            entry.second->beforeWriteForTests = hook;
+        }
+    }
+
+    void MarkersManager::setRetryDelayForTests (int ms)
+    {
+        retryDelayMs = ms;
+        for (auto& entry : saveQueues)
+        {
+            const std::lock_guard<std::mutex> guard (entry.second->lock);
+            entry.second->retryDelayMs = ms;
+            entry.second->retryAtMs = juce::jmin (entry.second->retryAtMs,
+                                                  juce::Time::getMillisecondCounterHiRes() + ms);
+        }
+    }
+
+    void MarkersManager::retryOwedWrites()
+    {
+        for (auto it = saveQueues.begin(); it != saveQueues.end();)
+        {
+            auto queue = it->second;
+            SaveQueue::retry (queue, false);
+            bool idle;
+            {
+                const std::lock_guard<std::mutex> guard (queue->lock);
+                idle = ! queue->writing && ! queue->unlanded.has_value();
+            }
+            // Nothing owed and no writer: the queue is made again by the next save.
+            if (idle && juce::File (it->first) != sessionDir) it = saveQueues.erase (it);
+            else                                               ++it;
+        }
+    }
+
+    bool MarkersManager::flushOwedWrites (int waitMs)
+    {
+        const auto end = juce::Time::getMillisecondCounterHiRes() + waitMs;
+        for (auto& entry : saveQueues)
+            SaveQueue::retry (entry.second, true);
+        for (;;)
+        {
+            bool busy = false, owed = false;
+            for (auto& entry : saveQueues)
+            {
+                const std::lock_guard<std::mutex> guard (entry.second->lock);
+                busy = busy || entry.second->writing;
+                owed = owed || entry.second->unlanded.has_value();
+            }
+            if (! busy) return ! owed;
+            if (juce::Time::getMillisecondCounterHiRes() >= end) return false;
+            juce::Thread::sleep (5);
+        }
+    }
+
+    juce::Array<juce::File> MarkersManager::owedFolders() const
+    {
+        juce::Array<juce::File> folders;
+        for (auto& entry : saveQueues)
+        {
+            const std::lock_guard<std::mutex> guard (entry.second->lock);
+            if (entry.second->unlanded.has_value()) folders.add (entry.second->unlanded->dir);
+        }
+        return folders;
     }
 
     void MarkersManager::setContext (const juce::File& dir, double sr)
@@ -259,8 +405,9 @@ namespace zynforge
 
     bool MarkersManager::save() const
     {
-        const bool deferred = diskDeferred() || saveQueue->isBusy();
-        if (! deferred && ! sessionDir.isDirectory()) return false;
+        if (sessionDir == juce::File()) return false;
+        const auto queue = queueFor (sessionDir);
+        const bool deferred = diskDeferred() || queue->isBusy();
 
         juce::DynamicObject::Ptr root (new juce::DynamicObject());
         root->setProperty ("sampleRate", sampleRate);
@@ -287,12 +434,14 @@ namespace zynforge
         const auto json = juce::JSON::toString (juce::var (root.get()), true);
         if (deferred)
         {
-            SaveQueue::add (saveQueue, { sessionDir, json });
+            SaveQueue::add (queue, { sessionDir, json });
             return true;
         }
+        // A folder that is gone (its drive pulled) or a write that failed
+        // keeps the list owed, said, and written again when the drive is back.
         juce::File kept;
         const bool written = writeMarkers (sessionDir, json, kept);
-        if (written) saveQueue->landed (sessionDir);
+        SaveQueue::settleOnMessageThread (queue, { sessionDir, json }, written);
         if (kept != juce::File() && onDamagedFileKept)
             onDamagedFileKept (kept);
         return written;
@@ -303,7 +452,9 @@ namespace zynforge
         markers.clear();
         if (sessionDir == juce::File()) return false;
         juce::String text;
-        if (const auto owed = saveQueue->unlandedFor (sessionDir))
+        const auto queue = saveQueues.find (sessionDir.getFullPathName());
+        const auto owed = queue != saveQueues.end() ? queue->second->owedList() : std::nullopt;
+        if (owed.has_value())
         {
             text = *owed;   // newer than the file: its write has not landed
         }

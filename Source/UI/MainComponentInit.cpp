@@ -31,6 +31,14 @@ MainComponent::MainComponent()
     engine.onMarkerDropped = [this] (const juce::String& name) { twinLink.noteLocalMarker (name); };
     engine.getMarkers().onDamagedFileKept = [this] (const juce::File& kept)
     { toast.show ("markers.json was damaged and is kept as " + kept.getFileName(), Toast::Kind::Warning); };
+    // Markers live in memory until their write lands: a failed one is said,
+    // and so is its landing once the drive takes it again.
+    engine.getMarkers().onSaveTrouble = [this] (const juce::File& dir, bool saved)
+    {
+        showStatus (saved ? "Markers saved to " + dir.getFileName() + " after all"
+                          : "! Markers not saved to " + dir.getFileName()
+                                + " -- its drive did not take them; they are kept and saved again when it does");
+    };
 
     engine.onTracksReordered = [this] (const std::vector<int>& destination)
     {
@@ -561,6 +569,10 @@ MainComponent::~MainComponent()
     engine.onMarkerDropped = nullptr;
     engine.onTakeInterrupted = nullptr;
     engine.getMarkers().onDamagedFileKept = nullptr;
+    // A marker list still owed gets one more try before the app goes, with a
+    // limit: a dead drive must not hold the quit.
+    engine.getMarkers().flushOwedWrites (2000);
+    engine.getMarkers().onSaveTrouble = nullptr;
     zynforge::AudioDeviceDialog::closeSelfOwned();
     delete twinDialog.getComponent();
     twinLink.stop();
