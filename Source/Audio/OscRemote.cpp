@@ -75,32 +75,58 @@ namespace zynforge
     void OscRemote::recordStart()
     {
         juce::String error;
-        engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StartRecord, error);
+        if (! engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StartRecord, error))
+            sayRefused ("RECORD", error, true);
     }
     void OscRemote::recordStop()
     {
         juce::String error;
-        engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StopRecord, error);
+        if (! engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StopRecord, error))
+            sayRefused ("STOP", error, false);
     }
     void OscRemote::playStart()
     {
         juce::String error;
-        engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StartPlay, error);
+        if (! engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StartPlay, error))
+            sayRefused ("PLAY", error, false);
     }
-    void OscRemote::playStop()
+    void OscRemote::playStop (const juce::String& label)
     {
         juce::String error;
-        engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StopPlay, error);
+        if (! engine.performRemoteTransport (AudioEngine::RemoteTransportAction::StopPlay, error))
+            sayRefused (label, error, false);
+    }
+
+    // The host's answer was dropped here: a refused press did nothing and
+    // nothing said why (audit 2026-12-04 NET-05). Said as the desk macro port
+    // says it. RECORD's reason is on screen already (pre-flight's, or the
+    // host's own refusal), and its error only points there, so it goes to the
+    // log. The same answer again within a second is a bouncing button.
+    void OscRemote::sayRefused (const juce::String& label, const juce::String& error, bool hostShowsWhy)
+    {
+        const auto outcome = label + " -- " + (error.isNotEmpty() ? error : juce::String ("refused by the host"));
+        engine.getRemotes().logOsc ("osc: " + outcome);
+        if (hostShowsWhy) return;
+        const double nowMs = testNowMs >= 0.0 ? testNowMs : juce::Time::getMillisecondCounterHiRes();
+        if (outcome == lastRefusalNotice && nowMs - lastRefusalNoticeMs < 1000.0) return;
+        lastRefusalNotice = outcome;
+        lastRefusalNoticeMs = nowMs;
+        engine.getRemotes().showHostStatus ("OSC " + outcome);
     }
 
     // Shown where the tablet is being set up: the status line and the OSC log.
-    // Once a second at most, as a held or repeating button would flood it.
-    void OscRemote::refuseValuelessStop (double nowMs)
+    // Once a second per address at most, as a held or repeating button would
+    // flood it. RECORD, PLAY and SCENE sent as the address alone were ignored
+    // in silence, so a show could go unrecorded behind a tablet button
+    // (audit 2026-12-04 NET-04).
+    void OscRemote::refuseValueless (const juce::String& key, const juce::String& address,
+                                     const juce::String& value, double nowMs)
     {
-        if (nowMs - lastValuelessStopNoticeMs < 1000.0) return;
-        lastValuelessStopNoticeMs = nowMs;
-        const juce::String notice ("OSC STOP refused -- /zynforge/stop needs a value: "
-                                   "1 on press, 0 on release. Set the tablet button to send one.");
+        auto& last = lastValuelessNoticeMs.try_emplace (address, -1.0e9).first->second;
+        if (nowMs - last < 1000.0) return;
+        last = nowMs;
+        const juce::String notice ("OSC " + key + " refused -- " + address + " needs a value: " + value
+                                   + ". Set the tablet button to send one.");
         engine.getRemotes().logOsc ("osc: " + notice);
         engine.getRemotes().showHostStatus (notice);
     }
@@ -225,16 +251,17 @@ namespace zynforge
         // bouncing STOP repeats; repeats are counted from the last one seen.
         const bool releaseValue = payloadCount >= 1 && (m[0].isInt32() || m[0].isFloat32())
                                && toFloat (m[0]) == 0.0f;
+        const juce::String pressRelease ("1 on press, 0 on release");
         if (path == "/zynforge/record")
         {
-            if (payloadCount < 1) return false;
+            if (payloadCount < 1) { refuseValueless ("RECORD", path, pressRelease, nowMs); return true; }
             if (toBool (m[0])) recordStart();
             return true;
         }
         if (path == "/zynforge/play")
         {
-            if (payloadCount < 1) return false;
-            if (! toBool (m[0])) playStop(); else playStart();
+            if (payloadCount < 1) { refuseValueless ("PLAY", path, pressRelease, nowMs); return true; }
+            if (! toBool (m[0])) playStop ("PLAY"); else playStart();
             return true;
         }
         if (path == "/zynforge/stop")
@@ -245,12 +272,12 @@ namespace zynforge
             // ended a take by itself: its release was the second STOP tap.
             if (payloadCount < 1)
             {
-                refuseValuelessStop (nowMs);
+                refuseValueless ("STOP", path, pressRelease, nowMs);
                 return true;
             }
             if (! toBool (m[0])) return true;   // the release
             if (! stopDebouncer.admit ({ deskmacro::Command::Stop, 1 }, nowMs)) return true;
-            playStop(); recordStop();
+            playStop ("STOP"); recordStop();
             return true;
         }
 
@@ -278,7 +305,11 @@ namespace zynforge
         }
         if (path == "/zynforge/scene")
         {
-            if (payloadCount < 1) return false;
+            if (payloadCount < 1)
+            {
+                refuseValueless ("SCENE", path, "the scene's number or name", nowMs);
+                return true;
+            }
             if (releaseValue) return true;
             // A string first is the scene's name (README); a number may carry a
             // name after it. A string of digits stays a number, as it was.

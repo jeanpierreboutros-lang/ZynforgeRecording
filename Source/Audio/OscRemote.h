@@ -4,6 +4,7 @@
 #include "../Network/DeskMacro.h"
 #include "../Network/OscPacketReceiver.h"
 #include <functional>
+#include <map>
 
 namespace zynforge
 {
@@ -76,7 +77,11 @@ namespace zynforge
         void recordStart();
         void recordStop();
         void playStart();
-        void playStop();
+        void playStop (const juce::String& label);
+        // A transport the host refused, said where the tablet is set up.
+        void sayRefused (const juce::String& label, const juce::String& error, bool hostShowsWhy);
+        juce::String lastRefusalNotice;
+        double lastRefusalNoticeMs { -1.0e9 };
         void dropMarker (const juce::String& name);
         void sceneRecalled (int sceneNumber, const juce::String& sceneName = {});
         void setChannelName   (int oneBasedIndex, const juce::String&);
@@ -102,8 +107,9 @@ namespace zynforge
         deskmacro::Debouncer markerDebouncer;   // /zynforge/marker presses
         deskmacro::ValuelessPairs markerPairs;  // a valueless /zynforge/marker press and its release, by name
         deskmacro::Debouncer sceneDebouncer;    // /zynforge/scene presses
-        double lastValuelessStopNoticeMs { -1.0e9 };
-        void refuseValuelessStop (double nowMs);
+        std::map<juce::String, double> lastValuelessNoticeMs;   // by address
+        void refuseValueless (const juce::String& key, const juce::String& address,
+                              const juce::String& value, double nowMs);
         static constexpr double kWrongTokenNoticeMs = 5000.0;
         double lastWrongTokenNoticeMs { -1.0e9 };
         void refuseWrongToken (double nowMs);
