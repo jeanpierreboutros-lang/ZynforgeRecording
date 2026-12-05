@@ -111,8 +111,8 @@ namespace zynforge
         std::vector<channelalarm::Alarm> channelAlarms;
         juce::StringArray copyProblems;   // a line per copy that lost audio, naming it
         // The take rode through a device stop: held open, or back with a
-        // stretch of silence in it. Banner text, ending in two spaces. In-process
-        // takes only (the helper opens inputs only), so it is not sent on.
+        // stretch of silence in it. Banner text, ending in two spaces. The
+        // capture helper rides through too (HELP-01), so it is on the wire.
         juce::String deviceNotice;
         juce::String  preRollNotice;      // a quiet line: this take wrote less pre-roll than asked
         std::vector<TrackStatus> tracks;
@@ -162,6 +162,7 @@ namespace zynforge
             o->setProperty ("channelAlarms", alarms);
             o->setProperty ("copyProblems", juce::var (copyProblems));
             o->setProperty ("preRollNotice", preRollNotice);
+            o->setProperty ("deviceNotice", deviceNotice);
             juce::Array<juce::var> arr;
             for (const auto& t : tracks) arr.add (t.toJson());
             o->setProperty ("tracks", arr);
@@ -209,6 +210,7 @@ namespace zynforge
             s.captureDevice = v.getProperty ("captureDevice", "").toString();
             s.captureFormat = (int) v.getProperty ("captureFormat", 0);
             s.preRollNotice = v.getProperty ("preRollNotice", "").toString();
+            s.deviceNotice = v.getProperty ("deviceNotice", "").toString();
             if (auto* problems = v.getProperty ("copyProblems", {}).getArray())
                 for (const auto& problem : *problems) s.copyProblems.add (problem.toString());
             if (auto* alarms = v.getProperty ("channelAlarms", {}).getArray())

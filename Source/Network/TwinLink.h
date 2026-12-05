@@ -331,6 +331,11 @@ namespace zynforge::twin
         juce::uint32 lastPublishMs { 0 }, rollingChangedAtMs { 0 };
         juce::String leaderTakeId;
         bool         leaderTakeActive { false };
+        // The follower has not answered this leader take's start: it never
+        // left (the link was down at RECORD) or the link died before the
+        // answer. The next link-up re-links it (`relink`), which never starts
+        // a take there (HELP-03).
+        bool         leaderStartUnanswered { false };
         bool         adoptedTake { false };
         juce::String followerTakeId;     // the take the link started here
         juce::String closingTakeId;      // that take once it has ended here, until its files are closed

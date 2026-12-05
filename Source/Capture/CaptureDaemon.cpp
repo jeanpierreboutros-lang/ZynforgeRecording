@@ -189,6 +189,37 @@ namespace zynforge::capture
     void CaptureDaemon::audioDeviceAboutToStart (juce::AudioIODevice* device)
     {
         cycleGapsStale.store (true, std::memory_order_release);
+        const auto sr     = device->getCurrentSampleRate();
+        const auto block  = device->getCurrentBufferSizeSamples();
+        const auto input  = deviceManager.getAudioDeviceSetup().inputDeviceName;
+        const int  inputs = device->getActiveInputChannels().countNumberOfSetBits();
+        // A take held open for its device (HELP-01). Preparing the recorder
+        // would end it, so it never is: the take's own device back as it was
+        // carries the take on, the time away written first as silence (the
+        // callback). Anything else runs silent, and is prepared for once the
+        // take is over (settleDeviceRestart).
+        if (recorder.isRecording())
+        {
+            const std::lock_guard<std::mutex> r (rideLock);
+            if (ride.active)
+            {
+                noteDevice (input);
+                deviceAvailable.store (true);
+                audioLoadPct.store (0.0f);
+                if (! ride.closing && input == takeDevice.input
+                    && ridethrough::takesBack (takeDevice.rate, takeDevice.inputs, takeDevice.block, sr, block, inputs))
+                {
+                    ride = {};
+                    recorder.setAudioWorkgroup (device->getWorkgroup());
+                    rideOutcome.store ((int) ridethrough::Outcome::resumed, std::memory_order_relaxed);
+                    watchdogExcusePending.store (true, std::memory_order_relaxed);
+                    resumeGapPending.store (true, std::memory_order_release);
+                    deviceRideThrough.store (false, std::memory_order_release);
+                }
+                else deviceRestartPending.store (true);
+                return;
+            }
+        }
         // prepare() finalises a running take. Keep the loss visible if the
         // device restarts without delivering audioDeviceStopped first.
         if (recorder.isRecording())
@@ -196,10 +227,9 @@ namespace zynforge::capture
             captureDeviceLost.store (true);
             recorder.markCaptureDeviceLost();
         }
-        const auto sr    = device->getCurrentSampleRate();
-        const auto block = device->getCurrentBufferSizeSamples();
         currentSampleRate.store (sr);
         currentBlockSize .store (block);
+        deviceInputs     .store (inputs);
         {
             // A STOP closing the take's files on the command thread leaves the
             // recorder as it is (prepare returns at once), and the next take
@@ -218,7 +248,7 @@ namespace zynforge::capture
             }
         }
         recorder.setAudioWorkgroup (device->getWorkgroup());
-        noteDevice (deviceManager.getAudioDeviceSetup().inputDeviceName);
+        noteDevice (input);
         deviceAvailable.store (true);
         audioLoadPct.store (0.0f);
     }
@@ -266,10 +296,13 @@ namespace zynforge::capture
         deviceAvailable.store (false);
         noteDevice ({});
         audioLoadPct.store (0.0f);
-        // A stopped callback cannot deliver any more samples. Finalise now so
-        // status never continues to claim a healthy, rolling take. Normal
-        // shutdown stops the recorder before detaching the callback.
-        if (recorder.isRecording())
+        // A stopped callback cannot deliver any more samples. A restart in
+        // place (a driver reconfigured, a clock re-lock) is the device back in
+        // a moment, and the take waits for it, as in the window (HELP-01).
+        // Otherwise finalise now so status never continues to claim a healthy,
+        // rolling take. Normal shutdown stops the recorder before detaching
+        // the callback.
+        if (recorder.isRecording() && ! holdTakeForDevice())
         {
             const std::lock_guard<std::mutex> g (commandLock);
             if (recorder.isRecording())
@@ -290,12 +323,34 @@ namespace zynforge::capture
                                                           const juce::AudioIODeviceCallbackContext& context)
     {
         callbackCount.fetch_add (1, std::memory_order_relaxed);
+        // A take held open for its device: what runs meanwhile is not that
+        // device as it was, and nothing of it is captured (HELP-01).
+        if (deviceRideThrough.load (std::memory_order_acquire))
+        {
+            for (int ch = 0; ch < numOutputChannels; ++ch)
+                if (outputChannelData[ch] != nullptr)
+                    juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
+            return;
+        }
         const auto cbStart = juce::Time::getHighResolutionTicks();
-        // A cycle CoreAudio skipped goes in as silence before this block,
-        // counted as missed (capture only: nothing here follows playback).
         if (cycleGapsStale.exchange (false, std::memory_order_acq_rel)) cycleGaps.reset();
         const double rateNow = currentSampleRate.load (std::memory_order_relaxed);
-        if (const auto skipped = cycleGaps.onBlock (context.hostTimeNs, numSamples, rateNow); skipped > 0)
+        // Back from a device stop: the time it was away goes in first, as
+        // silence counted as missed, so the take stays on the clock.
+        juce::int64 rideGap = 0;
+        if (resumeGapPending.exchange (false, std::memory_order_acq_rel) && recorder.isRecording())
+        {
+            rideGap = ridethrough::gapFrames (lastCaptureTicks.load (std::memory_order_relaxed),
+                                              lastCaptureBlock.load (std::memory_order_relaxed), cbStart, rateNow);
+            if (rideGap > 0)
+            {
+                recorder.addCaptureGap (rideGap);
+                rideGapFrames.fetch_add (rideGap, std::memory_order_relaxed);
+            }
+        }
+        // A cycle CoreAudio skipped goes in as silence before this block,
+        // counted as missed (capture only: nothing here follows playback).
+        if (const auto skipped = cycleGaps.onBlock (context.hostTimeNs, numSamples, rateNow); skipped > 0 && rideGap == 0)
             recorder.noteSkippedInputCycle (juce::jmin (skipped, (juce::int64) (rateNow * 30.0)), true);
         const float* routed[256] {};
         const int count = juce::jmin (256, recorder.getNumTracks());
@@ -306,6 +361,11 @@ namespace zynforge::capture
             if (input >= 0 && input < numInputChannels) routed[ch] = inputChannelData[input];
         }
         recorder.processBlock (routed, count, numSamples);
+        if (recorder.isRecording())
+        {
+            lastCaptureTicks.store (cbStart, std::memory_order_relaxed);
+            lastCaptureBlock.store (numSamples, std::memory_order_relaxed);
+        }
         // Capture-only: silence any outputs the device forced on us.
         for (int ch = 0; ch < numOutputChannels; ++ch)
             if (outputChannelData[ch] != nullptr)
@@ -412,6 +472,17 @@ namespace zynforge::capture
                     // The name the running device started under: the setup
                     // itself belongs to the message thread.
                     recorder.setClockDevice (heldDevice());
+                    {
+                        // The device this take waits for if it stops (HELP-01).
+                        const std::lock_guard<std::mutex> rideGuard (rideLock);
+                        takeDevice = { heldDevice(), currentSampleRate.load(), currentBlockSize.load(), deviceInputs.load() };
+                        ride = {};
+                        deviceRideThrough.store (false, std::memory_order_release);
+                        resumeGapPending.store (false, std::memory_order_relaxed);
+                        lastCaptureTicks.store (0, std::memory_order_relaxed);
+                        rideGapFrames.store (0, std::memory_order_relaxed);
+                        rideOutcome.store ((int) ridethrough::Outcome::none, std::memory_order_relaxed);
+                    }
                     if (recorder.startRecording (dir))
                     { captureDeviceLost.store (false); r.ok = true; }
                     else r.error = recorder.getStartError().isNotEmpty()
@@ -459,6 +530,8 @@ namespace zynforge::capture
                 // The device restarted while the files closed: prepared for it
                 // before the window hears the take ended and can start the next.
                 settleDeviceRestart (g);
+                // A STOP during a ride-through ends the wait with the take.
+                endRideThrough();
                 if (beforeStopReplyForTests) beforeStopReplyForTests();
                 sendStatusUnlocked (buildStatus());
                 if (betweenStopStatusAndReplyForTests) betweenStopStatusAndReplyForTests();
@@ -593,6 +666,79 @@ namespace zynforge::capture
         }
     }
 
+    // audioDeviceStopped, from the message thread or CoreAudio's. Whether the
+    // take waits for its device instead of ending now (HELP-01).
+    bool CaptureDaemon::holdTakeForDevice()
+    {
+        const std::lock_guard<std::mutex> r (rideLock);
+        if (ride.active) return true;   // a stand-in, or the device again, stopped: still waiting
+        if (testMode.load() || takeDevice.input.isEmpty()) return false;   // nothing to wait for
+        // The device list is the message thread's. On it, an input that has
+        // left the list is gone, not restarting. A stop from CoreAudio's own
+        // thread is a restart it asked for, and the grace decides.
+        if (juce::MessageManager::existsAndIsCurrentThread())
+        {
+            auto* type = deviceManager.getCurrentDeviceTypeObject();
+            if (type == nullptr || ! type->getDeviceNames (true).contains (takeDevice.input)) return false;
+        }
+        ride = {};
+        ride.active = true;
+        ride.startedMs = juce::Time::getMillisecondCounter();
+        ride.id = ++rideSequence;
+        rideOutcome.store ((int) ridethrough::Outcome::waiting, std::memory_order_relaxed);
+        deviceRideThrough.store (true, std::memory_order_release);
+        return true;
+    }
+
+    // The status thread, 10 Hz; tests pass their own clock. A take not taken
+    // back within the grace ends as the device loss it always was: here, on a
+    // thread of the helper's own, never inside JUCE's device callback.
+    void CaptureDaemon::serviceRideThrough (juce::uint32 nowMs)
+    {
+        juce::uint64 id = 0;
+        {
+            const std::lock_guard<std::mutex> r (rideLock);
+            if (! ride.active || ride.closing) return;
+            // A take already over (a STOP that ran as the wait began) has
+            // nothing left to wait for.
+            const bool takeOver = ! recorder.isRecording() && ! recorder.isFinalizing();
+            if (! takeOver && (juce::int32) (nowMs - ride.startedMs) < (juce::int32) ridethrough::kGraceMs) return;
+            ride.closing = true;   // a device that starts from here runs silent
+            id = ride.id;
+        }
+        std::unique_lock<std::mutex> g (commandLock);
+        {
+            const std::lock_guard<std::mutex> r (rideLock);
+            if (! ride.active || ride.id != id) return;   // a STOP ended it meanwhile
+        }
+        commandGeneration.fetch_add (1, std::memory_order_acq_rel);
+        if (recorder.isRecording())
+        {
+            captureDeviceLost.store (true);
+            recorder.markCaptureDeviceLost();
+            recorder.stopRecording();
+        }
+        // A device that started meanwhile is prepared for, now the files are final.
+        settleDeviceRestart (g);
+        endRideThrough();
+    }
+
+    void CaptureDaemon::endRideThrough()
+    {
+        const std::lock_guard<std::mutex> r (rideLock);
+        ride = {};
+        deviceRideThrough.store (false, std::memory_order_release);
+    }
+
+    juce::String CaptureDaemon::rideNotice()
+    {
+        const std::lock_guard<std::mutex> r (rideLock);
+        const double gapSeconds = takeDevice.rate > 0.0
+            ? (double) rideGapFrames.load (std::memory_order_relaxed) / takeDevice.rate : 0.0;
+        return ridethrough::notice ((ridethrough::Outcome) rideOutcome.load (std::memory_order_relaxed),
+                                    takeDevice.input, gapSeconds);
+    }
+
     void CaptureDaemon::audioDeviceError (const juce::String&)
     {
         deviceErrorSeen.store (true, std::memory_order_relaxed);
@@ -602,8 +748,12 @@ namespace zynforge::capture
     // only reports: a device that comes back must find its take still rolling.
     bool CaptureDaemon::watchCallback()
     {
+        // A take held open for its device says so in its own notice, and the
+        // wait goes in the files as silence: it is no stall (HELP-01).
+        if (deviceRideThrough.load (std::memory_order_acquire)) return false;
         const bool rolling = recorder.isRecording();
         const auto nowMs = juce::Time::getMillisecondCounter();
+        if (watchdogExcusePending.exchange (false, std::memory_order_relaxed)) callbackWatchdog.excuse (nowMs);
         const bool stalled = callbackWatchdog.update (rolling, callbackCount.load (std::memory_order_relaxed),
                                                       nowMs, deviceErrorSeen.load (std::memory_order_relaxed));
         if (! rolling) deviceErrorSeen.store (false, std::memory_order_relaxed);
@@ -668,6 +818,7 @@ namespace zynforge::capture
         s.channelAlarms  = recorder.evaluateChannelAlarms();
         s.copyProblems   = recorder.getCopyProblems();
         s.preRollNotice  = recorder.isRecording() ? recorder.getPreRollNotice() : juce::String();
+        s.deviceNotice   = recorder.isRecording() ? rideNotice() : juce::String();
         s.tracks.reserve ((size_t) s.numTracks);
         for (int i = 0; i < s.numTracks; ++i)
         {
@@ -691,6 +842,8 @@ namespace zynforge::capture
         int sinceFilesKept = 0;
         while (running.load())
         {
+            // A take held open for its device that is not back in time.
+            serviceRideThrough (juce::Time::getMillisecondCounter());
             // About once a second, attached or not: the files this helper keeps
             // in the shared /tmp folder (its key, the claims marker, a take's
             // claim) stay fresh for the system's /tmp cleaner, and come back if
