@@ -167,8 +167,11 @@ namespace zynforge::songs
                 }
                 return &known->second;
             };
-            // A first read may set the rate the windows are counted in.
-            for (const auto& clip : voice.clips) flagsFor (clip);
+            // A first read may set the rate the windows are counted in. A muted
+            // or empty clip makes no sound, so its file is never opened, as in
+            // playback and every render: one that is gone fails nothing.
+            for (const auto& clip : voice.clips)
+                if (! clip.muted && clip.fileLengthSamples > 0) flagsFor (clip);
             if ((cancel != nullptr && cancel->load (std::memory_order_relaxed))
                 || (readFailed != nullptr && *readFailed))
                 return {};
