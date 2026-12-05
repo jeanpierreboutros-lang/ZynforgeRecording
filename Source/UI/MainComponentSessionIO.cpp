@@ -196,6 +196,11 @@ int MainComponent::openSessionFolder (const juce::File& dir, bool reload)
     // left in place and claimed as this session's.
     if (engine.isCaptureFinalizing())
     { showStatus ("Wait for recording finalization before switching sessions"); return -1; }
+    // A save writing now would be reported as failed once the session changed,
+    // and a song export renders from whatever session is open (SES-02). Finder's
+    // way in (openSessionDocument) already waited; every way does now.
+    if (sessionIoBusy.load())
+    { showStatus ("Wait for the session file operation to finish -- nothing was opened"); return -1; }
     if (! dir.isDirectory()) return 0;
     // Every way in (File > Open, Finder, the Welcome, the launch reopen, a
     // recent session) comes here: a backup is never made the live session.
@@ -3091,6 +3096,13 @@ juce::File MainComponent::createSessionFolderStructure (const zynforge::NewSessi
     copyDrivesNote.clear();
     if (engine.isRecording() || engine.isCaptureFinalizing())
         return {};
+    // A save or a session job running now would land in, or render from, the
+    // session this replaces (SES-02).
+    if (sessionIoBusy.load())
+    {
+        sessionCreateRefusal = "Wait for the session file operation to finish -- the new session was not created";
+        return {};
+    }
 
     // A sessions folder on an unplugged drive is reported, and no other
     // folder stands in for it.
