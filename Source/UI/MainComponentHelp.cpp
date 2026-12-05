@@ -535,8 +535,9 @@ void MainComponent::launchNewSessionDialog (juce::File templateFile)
         [self, templateFile, scope = questionScope()] (const zynforge::NewSessionDialog::Result& r)
     {
         // Replacing was confirmed for the session open when the dialog opened,
-        // not for one a Finder open put there behind it.
-        if (self == nullptr || ! self->stillInScope (scope)) return;
+        // not for one a Finder open put there behind it. That can't change while
+        // it stays up, so it closes, and stillInScope says why.
+        if (self == nullptr || ! self->stillInScope (scope)) return true;
 
         // Build the named session folder right away (Pro Tools-style):
         //   <Local Storage>/<Name>/
@@ -551,7 +552,7 @@ void MainComponent::launchNewSessionDialog (juce::File templateFile)
         if (! sessionFolder.isDirectory())
         {
             self->showStatus (self->sessionCreateFailureMessage());
-            return;
+            return false;   // stays up with what was typed (DLG-05)
         }
 
         // Persist the new sessions root (used by makeNewSessionDir +
@@ -611,6 +612,7 @@ void MainComponent::launchNewSessionDialog (juce::File templateFile)
         else
             self->showStatus (self->newSessionStatus ("New session '" + sessionFolder.getFileName()
                               + "' -- add channels with +CH and arm REC to capture"));
+        return true;
     });
 }
 

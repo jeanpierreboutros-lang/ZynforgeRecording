@@ -324,7 +324,8 @@ namespace zynforge
                     r.captureFormat = formatFrom (fileTypeCombo.getSelectedId(),
                                                   bitDepthCombo.getSelectedId());
                     r.sampleRate    = hzFromId (sampleRateCombo.getSelectedId());
-                    callback (r);
+                    // Refused: stays up with what was typed. The status line says why.
+                    if (! callback (r)) return;
                 }
 
                 if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
