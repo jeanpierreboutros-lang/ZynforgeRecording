@@ -8,6 +8,14 @@
 
 namespace zynforge
 {
+    // JUCE's FLAC reader passes a seek through an int, so past 2 GiB it arrives
+    // negative, on takes that can reach 3.9 GiB. Every stream a FLAC decoder
+    // seeks puts it back (CheckedInputStream, scanio's FLAC stream).
+    inline juce::int64 undoFlacIntSeek (juce::int64 position) noexcept
+    {
+        return position < 0 ? position + ((juce::int64) 1 << 32) : position;
+    }
+
     // JUCE's WAV, AIFF and FLAC readers fill a short read with zeros and return
     // true, and FileInputStream turns a read error into 0 bytes. So a drive that
     // drops during a render reads as digital silence and the render reports
@@ -53,9 +61,7 @@ namespace zynforge
 
         bool setPosition (juce::int64 position) override
         {
-            // JUCE's FLAC reader passes a seek through an int, so past 2 GiB it
-            // arrives here negative, on takes that can reach 3.9 GiB.
-            if (position < 0) position += (juce::int64) 1 << 32;
+            position = undoFlacIntSeek (position);
             const bool ok = stream->setPosition (position);
             if (! ok && watching) failed = true;
             return ok;
@@ -178,14 +184,21 @@ namespace zynforge
     // For playback and drawing, where a bad block plays or draws as silence and
     // there is nothing to refuse. A FLAC take still goes through the stream,
     // because JUCE's reader can't seek past 2 GiB on its own and a part can reach
-    // 3.9 GiB.
+    // 3.9 GiB. The stream watches, so a failed read ends it: libFLAC otherwise
+    // asks a dead drive again for ever, the player's reader thread spins, and
+    // closing the session (Open, New, Quit, a punch's STOP) waits on it for good.
     inline std::unique_ptr<juce::AudioFormatReader> openPlaybackReader (juce::AudioFormatManager& formats,
                                                                         const juce::File& file)
     {
         if (file.hasFileExtension ("flac"))
             if (auto* format = formats.findFormatForFileExtension (".flac"))
                 if (auto stream = CheckedInputStream::open (file))
-                    return std::unique_ptr<juce::AudioFormatReader> (format->createReaderFor (stream.release(), true));
+                {
+                    auto* inside = stream.get();
+                    std::unique_ptr<juce::AudioFormatReader> reader (format->createReaderFor (stream.release(), true));
+                    if (reader != nullptr) inside->watchAudio (false);
+                    return reader;
+                }
         return std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file));
     }
 }

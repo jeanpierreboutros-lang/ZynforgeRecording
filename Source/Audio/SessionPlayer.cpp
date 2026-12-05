@@ -183,6 +183,15 @@ namespace zynforge
                 prepared->complete = false;
                 prepared->unopened.push_back (idx);
                 prepared->clashes.add ("Track " + juce::String (idx + 1) + " has " + folder->clash (idx));
+                // Still a strip, as one whose take will not open is (below), and
+                // a stereo take's right half one more: crash recovery sizes the
+                // mixer from the count, and a top strip left out did not come back.
+                bool stereo = false;
+                for (const auto& f : folder->takeAudio (idx))
+                    if (! stereo && idx < 255 && takenames::isMain (takenames::parse (f.getFileName())))
+                        if (auto probe = ConcatReader::createUnchecked (formatManager, { f }))
+                            stereo = probe->numChannels >= 2;
+                maxIndex = juce::jmax (maxIndex, idx + (stereo ? 1 : 0));
                 continue;
             }
             juce::File mainFile;
@@ -787,16 +796,25 @@ namespace zynforge
         }
         if (heldJump >= 0 && ! isSeekLocked())
         {
-            const bool ready = clipSet != nullptr && prepareJump (*clipSet, startPos, kJumpReadySamples, n);
+            // The whole first block, where the buffer is larger than the window.
+            const auto window = juce::jmax (kJumpReadySamples, (juce::int64) playableThisBlock);
+            const bool ready = clipSet != nullptr && prepareJump (*clipSet, startPos, window, n);
             if (! ready && heldJumpSamples < (juce::int64) (deviceSampleRate * kJumpCeilingSeconds))
             {
                 heldJumpSamples += numSamples;
                 return;
             }
         }
+        const bool firstBlockAfterJump = heldJump >= 0;
         heldJump = -1;
 
-        if (clipSet != nullptr && ++cuePassCounter % kCuePassEveryBlocks == 0)
+        // Every 8 blocks, and on the first block played from a jump's target:
+        // on the 8-block phase alone that pass came up to 7 blocks late, and
+        // with a buffer over 2048 a clip starting past the window held above
+        // had started by then, so its first block played silent. The phase
+        // itself is left alone: a loop shorter than 8 blocks still gets its
+        // wrap cued after the loop start's own reads, which release it.
+        if (clipSet != nullptr && (++cuePassCounter % kCuePassEveryBlocks == 0 || firstBlockAfterJump))
         {
             const auto blockEnd = startPos + playableThisBlock;
             const auto ahead = (juce::int64) (deviceSampleRate * kCueAheadSeconds);
@@ -1003,7 +1021,9 @@ namespace zynforge
                 struct Cued { PlaybackReader* reader; juce::int64 at; };
                 std::array<Cued, 8> cued {};
                 int numCued = 0;
-                const auto windowEnd = wrapTarget + kJumpReadySamples;
+                // The window the jump holds for: the whole first block, where
+                // the buffer is larger.
+                const auto windowEnd = wrapTarget + juce::jmax (kJumpReadySamples, (juce::int64) blockSize);
                 for (size_t k = 0; k < list->clips.size() && numCued < (int) cued.size(); ++k)
                 {
                     const auto& c = list->clips[k];
