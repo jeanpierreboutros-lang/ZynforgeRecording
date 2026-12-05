@@ -304,13 +304,14 @@ namespace zynforge
         while ((int) tracks.size() < n) addTrack();
     }
 
-    void MultitrackRecorder::setPreRollSeconds (int seconds)
+    bool MultitrackRecorder::setPreRollSeconds (int seconds)
     {
         seconds = juce::jlimit (0, 30, seconds);
-        if (seconds == preRollSeconds) return;
-        if (isRecording() || isFinalizing()) return;
+        if (seconds == preRollSeconds) return true;
+        if (isRecording() || isFinalizing()) return false;
         preRollSeconds = seconds;
         allocatePreRollBuffers();
+        return true;
     }
 
     void MultitrackRecorder::allocatePreRollBuffers (bool keepHistory)
