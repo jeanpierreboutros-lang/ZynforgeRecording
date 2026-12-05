@@ -1982,6 +1982,16 @@ namespace zynforge
         return insertAt;
     }
 
+    juce::String AudioEngine::pasteRefusal (int track, juce::int64 from, juce::int64 to) const
+    {
+        if (isArrangementFrozen()) return "Clips cannot change while recording or while the session is busy";
+        if (const auto* list = tryClipsFor (track))
+            for (const auto& c : *list)
+                if (c.locked && c.timelineStartSamples < to && c.timelineStartSamples + c.fileLengthSamples > from)
+                    return "A locked clip is where the paste would go -- unlock it or move it first";
+        return {};
+    }
+
     juce::int64 AudioEngine::clipSourceLength (int track, int clipIndex) const
     {
         const auto* clips = tryClipsFor (track);

@@ -1117,6 +1117,9 @@ namespace zynforge
                 expectEquals ((int) s.clips (2).size(), 1, "the stereo clip landed on a mono strip");
 
                 s.page().setActiveRowTrackIndex (0);          // its own stereo strip
+                // Halfway in: a paste replaces what lies under it (PLAY-02), so
+                // each half keeps its head and gains the paste.
+                s.engine.getPlayer().setPositionSamples (24000);
                 s.main.editClipboardPaste();
                 expectEquals ((int) s.clips (0).size(), 2);
                 expectEquals ((int) s.clips (1).size(), 2, "both halves belong on the stereo strip");

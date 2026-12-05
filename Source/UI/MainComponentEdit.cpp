@@ -1270,7 +1270,25 @@ void MainComponent::editClipboardPaste()
             { showStatus ("Paste refused: the clips and this strip differ in stereo layout"); return; }
         }
         const auto pos = currentPlayheadSamples (engine);
+        // A paste takes its place on the timeline, as Duplicate's copy does:
+        // what lies under each pasted clip goes, in the same undo step. Left
+        // there, both played summed (+6 dB, or a comb) to the desk in Virtual
+        // Soundcheck and into every bounce. Every span is cleared before any
+        // clip lands, so clips pasted together keep the overlap they had.
+        for (const auto& entry : *entries)
+        {
+            const auto from = pos + (juce::int64) entry["position"];
+            if (const auto refusal = engine.pasteRefusal ((int) entry["track"] + offset, from,
+                                                          from + (juce::int64) entry["fileLength"]);
+                refusal.isNotEmpty())
+            { showStatus (refusal); return; }
+        }
         const auto before = engine.playlistsToJson();
+        for (const auto& entry : *entries)
+        {
+            const auto from = pos + (juce::int64) entry["position"];
+            engine.clearTrackRange ((int) entry["track"] + offset, from, from + (juce::int64) entry["fileLength"]);
+        }
         std::vector<EditPage::ClipRef> pasted;
         // Timeline order keeps earlier inserted indices stable on each track.
         auto ordered = *entries;

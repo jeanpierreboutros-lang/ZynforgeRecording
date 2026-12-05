@@ -868,6 +868,11 @@ namespace zynforge
                         juce::int64 fadeIn, juce::int64 fadeOut, float gainDb,
                         const juce::String& name, const juce::File& audioFile = {},
                         int sourceChannel = -1, int fadeCurve = 0);
+        // A paste takes its place on the timeline, as Duplicate's copy does:
+        // the caller clears [from, to) on the strip (clearTrackRange) before
+        // the clips land, in the same undo step. pasteRefusal says why that
+        // would be refused (a locked clip there), or nothing.
+        juce::String pasteRefusal (int track, juce::int64 from, juce::int64 to) const;
         juce::File getTrackAudioFile (int track, int* channel = nullptr) const;
         // The same for many strips: resolve each from one listing of the
         // session's folders (takeMedia), not one listing per strip.
