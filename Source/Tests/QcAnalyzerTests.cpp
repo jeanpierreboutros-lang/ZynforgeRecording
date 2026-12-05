@@ -56,9 +56,11 @@ namespace zynforge
                     expectEquals (q.clipEvents.front().startSample, (juce::int64) clipStart);
                     expectEquals (q.clipEvents.front().lengthSamples, 100);
                 }
-                // 1/3 of the file is digital silence -> 10th-percentile
-                // window RMS sits at the floor.
-                expect (q.noiseFloorDb < -90.0f, "noise floor should be deep for digital silence");
+                // Two thirds of the file is digital silence, which is no noise
+                // floor (2026-12-05 EXP-04): the quietest audio left is the 0.5
+                // sine, about -9 dBFS RMS.
+                expect (q.noiseFloorDb > -20.0f && q.noiseFloorDb < -5.0f,
+                        "the noise floor read digital silence: " + juce::String (q.noiseFloorDb, 1));
                 // A 0.5 sine for a third of the file lands somewhere sane.
                 expect (q.integratedLufs > -40.0f && q.integratedLufs < 0.0f,
                         "integrated loudness out of plausible range: "
