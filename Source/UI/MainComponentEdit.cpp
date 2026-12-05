@@ -432,6 +432,9 @@ void MainComponent::editUndo()
     undoManager.undo();
     lastTrackCount = -1;
     rebaselineMixerUndo();   // the restored state is the new baseline, not a fresh change
+    // Every lane draws the restored clips: nothing else repaints a lane while
+    // the transport is stopped, and an undo leaves no clip selected to do it.
+    if (editPage != nullptr) editPage->repaintLanes();
     showStatus ("Undo: " + undone);
 }
 
@@ -443,6 +446,7 @@ void MainComponent::editRedo()
     undoManager.redo();
     lastTrackCount = -1;
     rebaselineMixerUndo();   // the restored state is the new baseline, not a fresh change
+    if (editPage != nullptr) editPage->repaintLanes();
     showStatus ("Redo: " + redone);
 }
 
@@ -1016,6 +1020,16 @@ void MainComponent::editClearRange()
 }
 
 // ─── Operations on the clicked (selected) clip(s) ────────────────────
+// The edit-group strips a command on the clip selection leaves alone, their
+// clips not lining up (clipedit::peerClips), as words to follow what it did.
+static juce::String skippedBySelection (AudioEngine& engine, EditPage& page)
+{
+    std::set<int> skipped;
+    zynforge::clipedit::closure (engine, page.getSelectedClips(),
+                                 { page.getSelectedClipTrack(), page.getSelectedClipIndex() }, &skipped);
+    return skipped.empty() ? juce::String() : "; " + zynforge::clipedit::skippedNote ((int) skipped.size());
+}
+
 std::vector<EditPage::ClipRef> MainComponent::selectedClipTargets()
 {
     return zynforge::clipedit::closure (engine, editPage->getSelectedClips(),
@@ -1031,6 +1045,7 @@ void MainComponent::editDeleteSelectedClip()
     if (sel.empty()) { showStatus ("No clip selected -- click a clip first"); return; }
     if (zynforge::clipedit::anyLocked (engine, sel))
     { showStatus ("Clip is locked -- unlock before deleting"); return; }
+    const auto skipped = skippedBySelection (engine, *editPage);
     // Delete higher clip indices first so lower ones stay valid (per track,
     // and harmless across tracks since their lists are independent).
     std::sort (sel.begin(), sel.end(),
@@ -1042,7 +1057,7 @@ void MainComponent::editDeleteSelectedClip()
     if (deleted > 0) pushClipUndo ("Delete clips", before);
     editPage->clearSelectedClip();
     editPage->repaint();
-    showStatus ("Deleted " + zynforge::counted (deleted, "clip"));
+    showStatus ("Deleted " + zynforge::counted (deleted, "clip") + skipped);
 }
 
 void MainComponent::editDuplicateSelectedClip()
@@ -1090,6 +1105,7 @@ void MainComponent::editDuplicateSelectedClip()
         }
 
     const EditPage::ClipRef source { editPage->getSelectedClipTrack(), editPage->getSelectedClipIndex() };
+    const auto skipped = skippedBySelection (engine, *editPage);
     const auto before = engine.playlistsToJson();
     // Highest index first per track, so the lower ones stay valid.
     bool allCopied = true;
@@ -1127,7 +1143,7 @@ void MainComponent::editDuplicateSelectedClip()
     }
     editPage->setSelectedClips (copies, primary);
     editPage->repaint();
-    showStatus ("Duplicated " + zynforge::counted ((int) copies.size(), "clip"));
+    showStatus ("Duplicated " + zynforge::counted ((int) copies.size(), "clip") + skipped);
 }
 
 void MainComponent::editNudgeSelectedClip (int dir)
@@ -1143,6 +1159,7 @@ void MainComponent::editNudgeSelectedClip (int dir)
     for (auto& [track, idx] : sel)
         step = engine.constrainClipEditDelta (track, idx, AudioEngine::ClipEdit::Move, step);
     if (step == 0) { showStatus ("Clip cannot move any further (or is locked)"); return; }
+    const auto skipped = skippedBySelection (engine, *editPage);
     const auto before = engine.playlistsToJson();
     int n = 0;
     // Move doesn't reindex clips, so iterating the selection set is safe.
@@ -1153,7 +1170,7 @@ void MainComponent::editNudgeSelectedClip (int dir)
         pushClipUndo ("Nudge clips", before);
         editPage->repaint();
         showStatus ("Nudged " + zynforge::counted (n, "clip") + " " + (dir > 0 ? "right" : "left")
-                    + " " + juce::String ((double) std::abs (step) * 1000.0 / sr, 0) + " ms");
+                    + " " + juce::String ((double) std::abs (step) * 1000.0 / sr, 0) + " ms" + skipped);
     }
 }
 
@@ -1186,6 +1203,7 @@ void MainComponent::editClipboardCut (bool cut)
         const auto sel = selectedClipTargets();
         if (cut && zynforge::clipedit::anyLocked (engine, sel))
         { showStatus ("Clip is locked -- unlock before cutting"); return; }
+        const auto skipped = skippedBySelection (engine, *editPage);
         juce::Array<juce::var> entries;
         juce::int64 anchor = std::numeric_limits<juce::int64>::max();
         for (auto [track, idx] : sel)
@@ -1229,7 +1247,7 @@ void MainComponent::editClipboardCut (bool cut)
         clipClipboard = juce::var (root);
         clipClipboardSession = engine.getActiveSessionDir();
         if (cut) editDeleteSelectedClip();
-        showStatus (juce::String (cut ? "Cut " : "Copied ") + juce::String (entries.size()) + " clips");
+        showStatus (juce::String (cut ? "Cut " : "Copied ") + juce::String (entries.size()) + " clips" + skipped);
         return;
     }
     // A Range drag selects the strip it ran along, so the range outranks that
