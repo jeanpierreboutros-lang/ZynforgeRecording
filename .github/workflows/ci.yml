@@ -24,7 +24,11 @@ jobs:
   macos:
     name: ${{ matrix.config }}
     runs-on: macos-15
-    timeout-minutes: 60
+    # Release runs the whole suite twice (arm64, then x86_64 under
+    # Rosetta) after a universal build: about 65 minutes by 2026-12-05,
+    # past the old 60. Each test step has its own cap so a hang still
+    # fails there instead of eating the job.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +77,7 @@ jobs:
       # The suite is its own app (ZynforgeRecordingTests); the shipping
       # recorder carries no test code.
       - name: Headless tests (${{ matrix.config }})
+        timeout-minutes: 40
         run: |
           "build/ZynforgeRecordingTests_artefacts/${{ matrix.config }}/Zynforge Recording Tests.app/Contents/MacOS/Zynforge Recording Tests"
 
@@ -80,6 +85,7 @@ jobs:
       # installed when missing; a runner that cannot have it says so.
       - name: Headless tests under Rosetta (x86_64)
         if: matrix.config == 'Release'
+        timeout-minutes: 40
         run: |
           if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             sudo softwareupdate --install-rosetta --agree-to-license || true
