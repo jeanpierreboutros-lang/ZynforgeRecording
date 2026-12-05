@@ -97,6 +97,9 @@ namespace zynforge
         bool convertOnCommit { false }, clipped { false };
         std::shared_ptr<std::atomic<bool>> closeFailed;
         std::unique_ptr<juce::AudioFormatWriter> writer;
+        // A 16-bit file is dithered (TrackExporter.cpp).
+        struct Dither;
+        std::unique_ptr<Dither> dither;
 
         JUCE_DECLARE_NON_COPYABLE (ExportFileStream)
     };

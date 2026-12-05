@@ -651,6 +651,20 @@ report "playback reads clip lists without the editors' lock" \
        "the render, prepareJump and cueUpcoming read the published ClipSet; take clipsLock only on the editing side" \
        "$(sed '/^$/d' <<<"$HITS")"
 
+# ── A 16-bit export is dithered ─────────────────────────────────────────────
+# JUCE's 16-bit writers keep the top 16 bits of an int32, a plain shift, so a
+# deeper source handed to them straight was floored (2026-12-05, EXP-05). Each
+# float write in TrackExporter.cpp sits beside the 16-bit choice.
+HITS=""
+WRITES=$(sed 's,//.*,,' Source/Audio/TrackExporter.cpp 2>/dev/null | grep -cE 'writeFromFloatArrays|writeFromAudioSampleBuffer')
+CHOICES=$(sed 's,//.*,,' Source/Audio/TrackExporter.cpp 2>/dev/null | grep -cE 'SixteenBitDither::wanted')
+if (( WRITES > CHOICES )); then
+    HITS="Source/Audio/TrackExporter.cpp: $WRITES float writes, $CHOICES with the 16-bit dither choice"
+fi
+report "a 16-bit export is dithered" \
+       "write 16-bit through SixteenBitDither when SixteenBitDither::wanted (writer); 24-bit and float stay bit-exact" \
+       "$HITS"
+
 echo
 if [[ $FAIL -eq 0 ]]; then
     green "invariants audit: CLEAN"
