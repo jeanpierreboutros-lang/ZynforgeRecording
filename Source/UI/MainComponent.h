@@ -50,6 +50,7 @@ namespace zynforge { class Design20261117AlarmsTests; }
 namespace zynforge { class Design20261117PanelsTests; }
 namespace zynforge { class Fix20261124MainTests; }
 namespace zynforge { class Fix20261124SessionTests; }
+namespace zynforge { class Fix20261205SessionTests; }
 namespace zynforge { class Fix20261124EditTests; }
 
 class MainComponent final : public juce::Component,
@@ -774,6 +775,7 @@ private:
     friend class zynforge::Design20261117PanelsTests;
     friend class zynforge::Fix20261124MainTests;
     friend class zynforge::Fix20261124SessionTests;
+    friend class zynforge::Fix20261205SessionTests;
 
     // Live SafePointers to dialog windows opened by the header buttons.
     // A second click on the launching button closes the dialog instead of

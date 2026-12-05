@@ -1016,6 +1016,7 @@ namespace zynforge
         friend class CaptureRepairTests;       // copy lines, install crashes, copy hashes
         friend class EngineRepairTests;
         friend class Fix20261122RecorderTests; // lead-in parts this start did not create
+        friend class Fix20261205SessionTests;  // write failures a session or drive change forgets
         std::function<void()> afterFifoReservationForTests;
         std::function<void()> beforeStampForTests;
         std::function<void (CaptureCopy&)> beforeCopyWriteForTests;

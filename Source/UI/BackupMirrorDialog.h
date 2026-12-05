@@ -96,6 +96,7 @@ namespace zynforge
     class Design20261117PanelsTests;
     class MixerFix20261116Tests;
     class Fix20261124MixerTests;
+    class Fix20261205SessionTests;
 
     namespace backupdlg
     {
@@ -240,6 +241,7 @@ namespace zynforge
             friend class zynforge::MixerFixTests;
             friend class zynforge::MixerFix20261116Tests;
             friend class zynforge::Fix20261124MixerTests;
+            friend class zynforge::Fix20261205SessionTests;
             void pickFolder()
             {
                 chooser = std::make_unique<juce::FileChooser> (
@@ -416,6 +418,7 @@ namespace zynforge
             friend class zynforge::MixerFixTests;
             friend class zynforge::MixerFix20261116Tests;
             friend class zynforge::Fix20261124MixerTests;
+            friend class zynforge::Fix20261205SessionTests;
             friend class zynforge::Design20261117PanelsTests;
             static constexpr int kRowH = 36;
 

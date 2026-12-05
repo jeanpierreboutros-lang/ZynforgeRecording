@@ -19,7 +19,13 @@ namespace zynforge
         {
             auto stream = std::make_unique<juce::FileInputStream> (file);
             if (stream->failedToOpen()) return nullptr;
-            return std::unique_ptr<CheckedInputStream> (new CheckedInputStream (std::move (stream)));
+            std::unique_ptr<CheckedInputStream> checked (new CheckedInputStream (std::move (stream)));
+            // A FLAC take a crash left with no length, on a drive the open could
+            // not repair it on (read-only): JUCE decodes the whole file to learn
+            // the length, for every reader, on the thread that opens it. Its
+            // frames give the length from the tail, and reads see that instead.
+            if (file.hasFileExtension ("flac")) checked->flacLength = flacrepair::lengthPatch (file);
+            return checked;
         }
 
         // From here on a read is audio. A format reader parsing its header may
@@ -58,6 +64,7 @@ namespace zynforge
         int read (void* destination, int bytes) override
         {
             auto* dest = static_cast<char*> (destination);
+            const auto start = stream->getPosition();
             int got = 0;
             while (got < bytes)   // one ::read may return less than the file holds
             {
@@ -68,6 +75,10 @@ namespace zynforge
             if (watching && (stream->getStatus().failed()
                              || (got < bytes && (strict || stream->getPosition() < sizeAtOpen))))
                 failed = true;
+            if (flacLength.has_value())
+                for (int i = 0; i < (int) flacLength->size(); ++i)
+                    if (const auto at = flacrepair::kLengthOffset + i - start; at >= 0 && at < got)
+                        dest[at] = (char) (*flacLength)[(size_t) i];
             return got;
         }
 
@@ -78,6 +89,7 @@ namespace zynforge
         std::unique_ptr<juce::FileInputStream> stream;
         juce::int64 sizeAtOpen;
         bool watching { false }, strict { false }, failed { false };
+        std::optional<flacrepair::LengthPatch> flacLength;   // see open
     };
 
     // A format reader whose failed read comes back as false. Once a read has

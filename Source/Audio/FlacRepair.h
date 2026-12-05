@@ -3,6 +3,8 @@
 #include <juce_core/juce_core.h>
 #include "TakeNames.h"
 
+#include <array>
+#include <optional>
 #include <vector>
 
 namespace zynforge::flacrepair
@@ -140,34 +142,41 @@ namespace zynforge::flacrepair
     // every time a reader opens one. Each frame carries its own number, so the
     // last whole frame gives the length from the tail alone. A frame counts
     // only if its CRC-16 holds, up to the next frame or the end of the file: a
-    // crash usually leaves one torn. Nothing else in the file is touched.
+    // crash usually leaves one torn.
+    //
+    // The five bytes from kLengthOffset that hold the length, as they should
+    // read (the first keeps its top four bits, the sample size). None when the
+    // stored length stands, or the frames can't tell it. Reads head and tail.
+    inline constexpr int kLengthOffset = 21;
+    using LengthPatch = std::array<juce::uint8, 5>;
+    inline std::optional<LengthPatch> lengthPatch (const juce::File& file)
+    {
+        juce::FileInputStream in (file);
+        if (in.failedToOpen() || in.getTotalLength() < 42) return std::nullopt;
+        juce::uint8 head[42];
+        if (in.read (head, 42) != 42) return std::nullopt;
+        const int blockSize = detail::streamInfoBlockSize (head);   // STREAMINFO's maximum
+        if (blockSize <= 0) return std::nullopt;
+        const auto stored = ((juce::int64) (head[21] & 0x0f) << 32)
+                          | ((juce::int64) head[22] << 24) | ((juce::int64) head[23] << 16)
+                          | ((juce::int64) head[24] << 8)  |  (juce::int64) head[25];
+        if (stored != 0) return std::nullopt;
+        const auto total = detail::lastWholeFrameEnd (in, blockSize);
+        if (total <= 0) return std::nullopt;
+        const auto bytes = (juce::uint32) (total & 0xffffffff);
+        return LengthPatch { (juce::uint8) ((head[21] & 0xf0) | ((total >> 32) & 0x0f)),
+                             (juce::uint8) (bytes >> 24), (juce::uint8) (bytes >> 16),
+                             (juce::uint8) (bytes >> 8),  (juce::uint8) bytes };
+    }
+
+    // Writes that length into the file. Nothing else in it is touched.
     inline Result repairStaleLength (const juce::File& file)
     {
-        juce::int64 total = 0;
-        juce::uint8 lengthByte = 0;
-        {
-            juce::FileInputStream in (file);
-            if (in.failedToOpen() || in.getTotalLength() < 42) return Result::untouched;
-            juce::uint8 head[42];
-            if (in.read (head, 42) != 42) return Result::untouched;
-            const int blockSize = detail::streamInfoBlockSize (head);   // STREAMINFO's maximum
-            if (blockSize <= 0) return Result::untouched;
-            const auto stored = ((juce::int64) (head[21] & 0x0f) << 32)
-                              | ((juce::int64) head[22] << 24) | ((juce::int64) head[23] << 16)
-                              | ((juce::int64) head[24] << 8)  |  (juce::int64) head[25];
-            if (stored != 0) return Result::untouched;
-            lengthByte = head[21];
-            total = detail::lastWholeFrameEnd (in, blockSize);
-        }
-        if (total <= 0) return Result::untouched;
-
+        const auto patch = lengthPatch (file);
+        if (! patch.has_value()) return Result::untouched;
         juce::FileOutputStream out (file);
         if (! out.openedOk()) return Result::failed;
-        const auto bytes = (juce::uint32) (total & 0xffffffff);
-        const juce::uint8 patch[] { (juce::uint8) ((lengthByte & 0xf0) | ((total >> 32) & 0x0f)),
-                                    (juce::uint8) (bytes >> 24), (juce::uint8) (bytes >> 16),
-                                    (juce::uint8) (bytes >> 8),  (juce::uint8) bytes };
-        const bool ok = out.setPosition (21) && out.write (patch, sizeof (patch));
+        const bool ok = out.setPosition (kLengthOffset) && out.write (patch->data(), patch->size());
         out.flush();
         return ok && out.getStatus().wasOk() ? Result::repaired : Result::failed;
     }
